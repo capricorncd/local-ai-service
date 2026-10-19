@@ -1,0 +1,111 @@
+"""Local, optimistic audio edits. Render first, then atomically replace the source."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import shutil
+import threading
+import uuid
+from fastapi import HTTPException
+from pydantic import BaseModel, Field, ConfigDict
+from .core import connect
+
+class Clip(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+
+class AudioEdit(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    revision: str
+    clips: list[Clip] = Field(min_length=1, max_length=200)
+    fade_in: float = Field(default=0, ge=0, le=60)
+    fade_out: float = Field(default=0, ge=0, le=60)
+    overwrite: bool = False
+
+def revision(path):
+    stat = path.stat()
+    return hashlib.sha256(f'{path}:{stat.st_size}:{stat.st_mtime_ns}'.encode()).hexdigest()
+
+def probe(ffmpeg, path):
+    sibling = Path(ffmpeg).with_name('ffprobe.exe' if os.name == 'nt' else 'ffprobe')
+    tool = str(sibling) if sibling.is_file() else shutil.which('ffprobe')
+    if not tool:raise OSError('需要 FFprobe（放在 FFmpeg 同目录或 PATH 中）')
+    r = subprocess.run([tool, '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'format=duration:stream=sample_rate,channels', '-of', 'json', str(path)], capture_output=True, timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    data=json.loads(r.stdout);stream=data['streams'][0]
+    return {'duration':float(data['format']['duration']), 'sample_rate':int(stream['sample_rate']), 'channels':stream['channels']}
+
+def render(ffmpeg, source, target, edit, duration):
+    previous=0
+    for clip in edit.clips:
+        if clip.start < previous or clip.end <= clip.start or clip.end > duration + .02:
+            raise HTTPException(422, '片段必须按时间顺序排列且不能重叠或超出音频')
+        previous=clip.end
+    total=sum(c.end-c.start for c in edit.clips)
+    if total < .05 or edit.fade_in+edit.fade_out > total:
+        raise HTTPException(422, '保留音频过短，或淡入淡出总时长超过音频时长')
+    filters=[f'[0:a:0]atrim=start={c.start}:end={c.end},asetpts=PTS-STARTPTS[c{i}]' for i,c in enumerate(edit.clips)]
+    filters.append(''.join(f'[c{i}]' for i in range(len(edit.clips)))+f'concat=n={len(edit.clips)}:v=0:a=1[joined]')
+    tail=[]
+    if edit.fade_in:tail.append(f'afade=t=in:st=0:d={edit.fade_in}')
+    if edit.fade_out:tail.append(f'afade=t=out:st={total-edit.fade_out}:d={edit.fade_out}')
+    filters.append('[joined]'+(','.join(tail) if tail else 'anull')+'[out]')
+    codecs={'.wav':['-c:a','pcm_s24le'],'.mp3':['-c:a','libmp3lame','-q:a','2'],'.flac':['-c:a','flac'],'.m4a':['-c:a','aac','-b:a','256k'],'.ogg':['-c:a','libvorbis','-q:a','6']}
+    if source.suffix.lower() not in codecs:raise HTTPException(422,'当前编辑支持 WAV、MP3、FLAC、M4A、OGG')
+    subprocess.run([ffmpeg,'-nostdin','-v','error','-y','-i',str(source),'-filter_complex',';'.join(filters),'-map','[out]','-map_metadata','0',*codecs[source.suffix.lower()],str(target)],check=True,capture_output=True,timeout=600,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+
+def register_audio_editor(app, manager, secured):
+    lock=threading.Lock()
+    def source(job_id,index):
+        job=manager.job(job_id);files=(job.get('result') or {}).get('files',[])
+        if job['service']!='music' or job['status']!='succeeded' or index<0 or index>=len(files) or index in job.get('deleted_indices',[]):raise HTTPException(404,'歌曲不存在')
+        path=Path(files[index]['path'])
+        if not path.is_file():raise HTTPException(404,'音频文件不存在')
+        if path.suffix.lower() not in {'.wav','.mp3','.flac','.m4a','.ogg'}:raise HTTPException(422,'当前编辑支持 WAV、MP3、FLAC、M4A、OGG')
+        return job,path
+    @app.get('/v1/music/jobs/{job_id}/songs/{index}/audio-edit',dependencies=secured)
+    def info(job_id:str,index:int):
+        _,path=source(job_id,index)
+        try:return {**probe(manager.active.music.ffmpeg,path),'revision':revision(path)}
+        except (OSError,subprocess.SubprocessError,ValueError,KeyError):raise HTTPException(422,'无法读取音频，请检查 FFmpeg 配置')
+    @app.post('/v1/music/jobs/{job_id}/songs/{index}/audio-edit',dependencies=secured)
+    def save(job_id:str,index:int,edit:AudioEdit):
+        if not lock.acquire(blocking=False):raise HTTPException(409,'其他音频正在保存，请稍后重试')
+        temp=None;backup=None;replaced=False
+        try:
+            job,path=source(job_id,index)
+            if revision(path)!=edit.revision:raise HTTPException(409,'源音频已变化，请重新打开编辑器')
+            ffmpeg=manager.active.music.ffmpeg
+            meta=probe(ffmpeg,path)
+            temp=path.with_name('.'+path.stem+'.editing-'+uuid.uuid4().hex+path.suffix)
+            render(ffmpeg,path,temp,edit,meta['duration'])
+            output=probe(ffmpeg,temp)
+            if revision(path)!=edit.revision:raise HTTPException(409,'保存期间源文件已变化，请重新打开编辑器')
+            backup=path.with_name(path.stem+'_original_'+uuid.uuid4().hex[:10]+path.suffix)
+            # Roll back the file if database persistence fails. With overwrite,
+            # this temporary rollback copy is removed after successful commit.
+            with connect(manager.db_path) as db:
+                db.execute('BEGIN IMMEDIATE')
+                row=db.execute('SELECT result FROM jobs WHERE id=?',(job_id,)).fetchone()
+                result=json.loads(row['result']);file=result['files'][index]
+                os.replace(path,backup)
+                try:os.replace(temp,path)
+                except BaseException:
+                    os.replace(backup,path);backup=None;raise
+                replaced=True
+                file.update(duration=output['duration'],sample_rate=output['sample_rate'],audio_revision=revision(path))
+                file.setdefault('audio_edits',[]).append({**edit.model_dump(), 'backup':None if edit.overwrite else str(backup)})
+                db.execute('UPDATE jobs SET result=? WHERE id=?',(json.dumps(result,ensure_ascii=False),job_id))
+                db.execute("UPDATE jobs SET request=json_set(request,'$.source_audio_stale',1) WHERE service='lyrics' AND json_extract(request,'$.source_job_id')=? AND json_extract(request,'$.source_audio_index')=?",(job_id,index))
+            replaced=False
+            if edit.overwrite:backup.unlink()
+            return {'saved':True,'duration':output['duration'],'backup':None if edit.overwrite else str(backup),'job':manager.job(job_id)}
+        except HTTPException:raise
+        except (OSError,subprocess.SubprocessError,ValueError,KeyError) as e:raise HTTPException(409,'保存失败：'+str(e))
+        finally:
+            try:
+                if replaced and backup and backup.exists():os.replace(backup,path)
+                if temp and temp.exists():temp.unlink()
+            finally:
+                lock.release()

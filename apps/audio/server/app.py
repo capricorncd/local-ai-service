@@ -546,4 +546,6 @@ def create_app(home: Path | None = None, token: str | None = None):
             f.seek(max(0, path.stat().st_size - 64000))
             return f.read().decode('utf-8', errors='replace').splitlines()[-200:]
 
+    from .audio_editor import register_audio_editor
+    register_audio_editor(app, manager, secured)
     return app
