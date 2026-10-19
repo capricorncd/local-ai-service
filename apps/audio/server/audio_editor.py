@@ -22,6 +22,7 @@ class AudioEdit(BaseModel):
     clips: list[Clip] = Field(min_length=1, max_length=200)
     fade_in: float = Field(default=0, ge=0, le=60)
     fade_out: float = Field(default=0, ge=0, le=60)
+    gain_db: float = Field(default=0, ge=-24, le=24)
     overwrite: bool = False
 
 def revision(path):
@@ -47,7 +48,7 @@ def render(ffmpeg, source, target, edit, duration):
         raise HTTPException(422, '保留音频过短，或淡入淡出总时长超过音频时长')
     filters=[f'[0:a:0]atrim=start={c.start}:end={c.end},asetpts=PTS-STARTPTS[c{i}]' for i,c in enumerate(edit.clips)]
     filters.append(''.join(f'[c{i}]' for i in range(len(edit.clips)))+f'concat=n={len(edit.clips)}:v=0:a=1[joined]')
-    tail=[]
+    tail=[f'volume={edit.gain_db}dB']
     if edit.fade_in:tail.append(f'afade=t=in:st=0:d={edit.fade_in}')
     if edit.fade_out:tail.append(f'afade=t=out:st={total-edit.fade_out}:d={edit.fade_out}')
     filters.append('[joined]'+(','.join(tail) if tail else 'anull')+'[out]')

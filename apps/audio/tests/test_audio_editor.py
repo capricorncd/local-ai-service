@@ -30,7 +30,7 @@ def editor(tmp_path,monkeypatch):
 def test_save_backup_default_and_overwrite(editor):
     c,path,original,m=editor;route='/v1/music/jobs/song/songs/0/audio-edit'
     info=c.get(route);assert info.status_code==200,info.text
-    r=c.post(route,json={'revision':info.json()['revision'],'clips':[{'start':.2,'end':.8},{'start':1.2,'end':1.8}],'fade_in':.1,'fade_out':.1})
+    r=c.post(route,json={'revision':info.json()['revision'],'clips':[{'start':.2,'end':.8},{'start':1.2,'end':1.8}],'fade_in':.1,'fade_out':.1,'gain_db':-6})
     assert r.status_code==200,r.text
     saved=r.json();assert Path(saved['backup']).read_bytes()==original
     assert saved['duration']==pytest.approx(1.2,abs=.002)
@@ -46,7 +46,7 @@ def test_save_backup_default_and_overwrite(editor):
 
 def test_validation_does_not_change_source(editor):
     c,path,original,_=editor;route='/v1/music/jobs/song/songs/0/audio-edit';rev=c.get(route).json()['revision']
-    for body in [{'clips':[]},{'clips':[{'start':1,'end':.5}]},{'clips':[{'start':0,'end':3}]},{'clips':[{'start':0,'end':1},{'start':.5,'end':1.5}]},{'clips':[{'start':0,'end':1}],'fade_in':2}]:
+    for body in [{'clips':[]},{'clips':[{'start':1,'end':.5}]},{'clips':[{'start':0,'end':3}]},{'clips':[{'start':0,'end':1},{'start':.5,'end':1.5}]},{'clips':[{'start':0,'end':1}],'fade_in':2},{'clips':[{'start':0,'end':1}],'gain_db':25}]:
         assert c.post(route,json={'revision':rev,**body}).status_code==422
         assert path.read_bytes()==original
     assert c.get(route,headers={'Authorization':''}).status_code==401
@@ -58,6 +58,17 @@ def test_render_failure_preserves_original(editor,monkeypatch):
     monkeypatch.setattr('server.audio_editor.render',fail)
     assert c.post(route,json={'revision':rev,'clips':[{'start':0,'end':1}]}).status_code==409
     assert path.read_bytes()==original and not list(path.parent.glob('*original*'))
+
+def test_gain_fades_are_rendered(editor):
+    import array,subprocess
+    c,path,_,m=editor;route='/v1/music/jobs/song/songs/0/audio-edit';rev=c.get(route).json()['revision']
+    response=c.post(route,json={'revision':rev,'clips':[{'start':0,'end':1}],'fade_in':.1,'fade_out':.1,'gain_db':-6})
+    assert response.status_code==200,response.text
+    raw=subprocess.run([m.active.music.ffmpeg,'-v','error','-i',str(path),'-f','f32le','-'],capture_output=True,check=True).stdout
+    samples=array.array('f');samples.frombytes(raw)
+    assert max(abs(x) for x in samples)==pytest.approx(.2*10**(-6/20),abs=.001)
+    assert max(abs(x) for x in samples[:80])<.012
+    assert max(abs(x) for x in samples[-80:])<.012
 
 def test_database_failure_rolls_back_audio(editor,monkeypatch):
     from contextlib import contextmanager

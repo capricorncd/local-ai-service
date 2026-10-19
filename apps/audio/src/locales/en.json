@@ -719,5 +719,9 @@
   "编辑器当前支持最长 30 分钟音频": "The editor currently supports audio up to 30 minutes.",
   "淡入（秒）": "Fade in (seconds)",
   "保留": "Kept",
-  "淡出（秒）": "Fade out (seconds)"
+  "淡出（秒）": "Fade out (seconds)",
+  "预计峰值": "Estimated peak",
+  "当前音量可能产生削波失真，请降低增益。": "This level may clip. Reduce the gain.",
+  "黄色：峰值接近满刻度（−1 dBFS）；红色：达到或超过 0 dBFS，可能削波失真。建议降低音量。": "Yellow: peaks near full scale (−1 dBFS). Red: at or above 0 dBFS, with clipping risk. Reduce gain.",
+  "音量增益": "Volume gain"
 }
