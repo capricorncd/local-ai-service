@@ -85,6 +85,26 @@ def build_prompt(req):
     prefix = instructions.get(req.mode, '')
     return f'{prefix}\n{req.prompt}'.strip()
 
+class TextStyle(BaseModel):
+    content: str = Field(max_length=10000)
+    fontFamily: str = Field(min_length=1, max_length=200)
+    fontSize: float = Field(ge=1, le=1000)
+    color: str = Field(pattern=r'^#[0-9a-fA-F]{6}$')
+    bold: bool
+    italic: bool
+    underline: bool
+    align: Literal['left','center','right']
+    lineHeight: float = Field(ge=1, le=3)
+
+class Filters(BaseModel):
+    brightness: float = Field(ge=0, le=300)
+    contrast: float = Field(ge=0, le=300)
+    saturate: float = Field(ge=0, le=300)
+    blur: float = Field(ge=0, le=50)
+    grayscale: float = Field(ge=0, le=100)
+    sepia: float = Field(ge=0, le=100)
+    invert: float = Field(ge=0, le=100)
+
 class Layer(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     name: str = Field(max_length=500)
@@ -98,13 +118,21 @@ class Layer(BaseModel):
     visible: bool
     locked: bool
     reference: bool
+    rotation: float | None = Field(default=None, ge=-360, le=360, exclude_if=lambda v: v is None)
+    scaleY: float | None = Field(default=None, ge=.01, le=20, exclude_if=lambda v: v is None)
+    blend: Literal['source-over','multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity'] | None = Field(default=None, exclude_if=lambda v: v is None)
+    text: TextStyle | None = Field(default=None, exclude_if=lambda v: v is None)
+    filters: Filters | None = Field(default=None, exclude_if=lambda v: v is None)
+    originalSource: str | None = Field(default=None, max_length=45_000_000, pattern=r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$', exclude_if=lambda v: v is None)
+    maskSource: str | None = Field(default=None, max_length=45_000_000, pattern=r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$', exclude_if=lambda v: v is None)
 
 class Project(BaseModel):
     format: Literal['local-ai-image'] = 'local-ai-image'
     version: Literal[1] = 1
     name: str = Field(max_length=500)
-    width: int = Field(ge=256, le=2048, multiple_of=32)
-    height: int = Field(ge=256, le=2048, multiple_of=32)
+    documentId: str | None = Field(default=None, max_length=200, exclude_if=lambda v: v is None)
+    width: int = Field(ge=1, le=20000)
+    height: int = Field(ge=1, le=20000)
     layers: list[Layer] = Field(max_length=50)
     active: str | None
     mask: str | None = Field(default=None, max_length=45_000_000, pattern=r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
@@ -120,6 +148,6 @@ class Project(BaseModel):
         ids = {l.id for l in self.layers}
         if len(ids) != len(self.layers) or (self.active is not None and self.active not in ids):
             raise ValueError('Invalid layer selection or duplicate layer IDs')
-        if self.width * self.height > 2097152 or any(l.width*l.height > 20_000_000 for l in self.layers):
+        if self.width * self.height > 20_000_000 or any(l.width*l.height > 20_000_000 for l in self.layers):
             raise ValueError('Image pixel limit exceeded')
         return self

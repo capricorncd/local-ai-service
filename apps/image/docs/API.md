@@ -1,5 +1,7 @@
 # Image API
 
+Region repair uploads native-resolution crops with context (multiple tiles for large selections), then uses the existing `/v1/images`, `/v1/jobs` and job-image endpoints with `mode: mask`. Native project canvases support up to 20 million pixels; inference requests retain the separate 2048-pixel / 2-megapixel limits. Optional project fields include `documentId` and layer `rotation`, `scaleY`, `blend`, editable `text`, `filters`, `maskSource` and `originalSource`; old projects use default behavior.
+
 Base URL: `http://127.0.0.1:19877`. Every `/v1/*` request requires `Authorization: Bearer <token>`. Read the token from the image app data directory's `api-token` file; do not use the audio app token. Tauri data directory on Windows: `%APPDATA%\studio.local-ai.image`. Browser development may use a separately chosen `--data-dir`.
 
 Interactive schema: `/docs`; machine-readable schema: `/openapi.json`. Bind is loopback only. Requests are limited to 200 MB. The API never accepts a caller-selected output path.
@@ -46,7 +48,7 @@ Interactive schema: `/docs`; machine-readable schema: `/openapi.json`. Bind is l
 
 All modes except text/transparent/panorama require at least one uploaded reference ID; multi requires two. At most ten references. Brush/circle/mask require a separate uploaded mask ID with the same dimensions as reference 1 and at least one non-black pixel. White means edit. To edit a generated result, first call its `/reference` endpoint, then include the returned ID in `references`.
 
-Width and height are multiples of 32, between 256 and 2048, with a total area at most 2,097,152 pixels. For image editing, reference 1's aspect ratio is retained while using the requested pixel area; masked output is restored to reference 1's size. Steps: 1–80; CFG: 1–10; seed: -1 (random) or unsigned 32-bit integer. The actual random seed is persisted in the returned job.
+Width and height are multiples of 32, between 256 and 2048, with a total area at most 2,097,152 pixels. Inference uses these validated dimensions; inputs are resized to match. Masked output is composited back at reference 1's dimensions. To preserve native pixel density, submit a crop or context tile with the same dimensions as the request; padding to model alignment is preferable to shrinking. Steps: 1–80; CFG: 1–10; seed: -1 (random) or unsigned 32-bit integer. The actual random seed is persisted in the returned job.
 
 Statuses: `queued`, `running`, `completed`, `failed`, `cancelled`. Models and runtime must be configured; otherwise submission returns 409. Invalid requests return 422. Startup marks interrupted jobs failed. Use GET jobs to poll; inference does not block health, playback in the separate audio app, or cancellation.
 

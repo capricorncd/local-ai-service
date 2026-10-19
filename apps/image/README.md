@@ -26,9 +26,9 @@ The two `qwen3.5_9b_*_pe_*` prompt-enhancement weights are optional and are **no
 
 ## Editing and projects
 
-Import PNG/JPEG/WebP images as layers. Move, resize, reorder, rename, duplicate, hide and lock layers; adjust opacity and choose which layers participate in inference. Enabled visible layers are sent bottom-to-top as numbered references, each rendered onto the canvas with its position, scale and opacity. The first reference is the base for masked editing. Use a single base layer when editing a selection.
+Open PNG/JPEG/WebP at native dimensions, or add images as layers. Transform, rotate, reorder, rename, duplicate, hide and lock layers; adjust opacity and blend modes, add editable text, layer masks, crop, paint, erase, liquify and apply filters. Enabled visible layers are sent bottom-to-top as numbered references for general generation.
 
-The brush and ellipse tools create masks. White edits and black preserves. A separate mask must match the canvas dimensions. Outside-mask preservation is composited from the first reference after inference. Masked output uses the first reference's dimensions.
+Rectangle, ellipse, polygon lasso and brush create selections or masks. White edits and black preserves. Local repair composites visible layers and uploads only the selected region with context at native pixel density, splitting large selections into tiles. Completed tiles are combined into one new layer at the original coordinates. Outside-selection content and original layers are retained.
 
 Eleven operation presets cover text generation, continued editing, transparent PNG, subject extraction, panorama, fidelity, brush/ellipse/mask editing, transparent editing and multiple references. Presets supply model instructions; panorama seams and identity fidelity remain model-dependent. Transparency comes from the model's RGBA output, not background-color removal.
 
@@ -38,7 +38,7 @@ Results can be added as new layers and downloaded as PNG. The PNG contains `Imag
 
 ## Limits and validation
 
-Output area is at most 2 megapixels; references: 10; layers: 50; uploads: 32 MB / 20 megapixels. Generation is queued serially. Cancellation terminates the dedicated inference process. Jobs and configurations persist in the image app's own data directory (`studio.local-ai.image`), separate from audio (`studio.local-ai.manager`).
+Documents support up to 20 megapixels, with a 20000-pixel side limit. Each inference request is limited to about 2 megapixels and 2048 pixels per side; local repair uses native-resolution context tiles within those limits. References: 10; layers: 50; uploads: 32 MB / 20 megapixels. Generation is queued serially. Cancellation terminates the dedicated inference process. Jobs and configurations persist in the image app's own data directory (`studio.local-ai.image`), separate from audio (`studio.local-ai.manager`).
 
 API contract tests run without loading models. Actual inference and GPU performance require a configured runtime and enough free RAM/VRAM. The application currently uses Chinese UI text; the audio app retains its existing Chinese/English/Japanese localization.
 

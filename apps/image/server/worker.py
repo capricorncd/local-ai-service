@@ -35,12 +35,8 @@ def main(payload_path):
         images_vl, ref_latents = [], []
         sources = payload['references'] + ([payload['mask']] if payload['mask'] else [])
         width, height = req['width'], req['height']
-        if sources:
-            with Image.open(sources[0]) as im:
-                ratio = im.width / im.height
-            area = width * height
-            width = max(32, round((area * ratio)**.5 / 32) * 32)
-            height = max(32, round((area / ratio)**.5 / 32) * 32)
+        # The validated request already contains model-safe dimensions. Native
+        # document references may be much larger or have extreme aspect ratios.
         for path in sources:
             with Image.open(path) as im:
                 # All edit inputs share the canvas; transparent pixels stay transparent.

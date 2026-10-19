@@ -266,7 +266,7 @@ def create_app(home: Path):
     def store_project(id, project):
         import base64
         # Decode for validation only; retain exact original bytes in project data.
-        for source in [l.source for l in project.layers] + ([project.mask] if project.mask else []):
+        for source in [s for l in project.layers for s in (l.source,l.originalSource,l.maskSource) if s] + ([project.mask] if project.mask else []):
             try:
                 raw = base64.b64decode(source.split(',',1)[1], validate=True)
                 with Image.open(io.BytesIO(raw)) as im:
@@ -325,11 +325,36 @@ def create_app(home: Path):
         for layer in layers:
             canvas = Image.new('RGBA', (project.width,project.height))
             image = decode(layer.source)
-            size = (max(1,round(layer.width*layer.scale)),max(1,round(layer.height*layer.scale)))
+            if layer.maskSource:
+                from PIL import ImageChops
+                mask_image = decode(layer.maskSource).resize(image.size)
+                image.putalpha(ImageChops.multiply(image.getchannel('A'),mask_image.getchannel('A')))
+            import math
+            from PIL import ImageEnhance, ImageFilter, ImageOps
+            size = (max(1,round(layer.width*layer.scale)),max(1,round(layer.height*(layer.scaleY or layer.scale))))
             # Crop through a bounded affine transform rather than allocating huge scaled layers.
+            angle = math.radians(layer.rotation or 0)
+            cos, sin = math.cos(angle), math.sin(angle)
+            cx, cy = layer.x + size[0]/2, layer.y + size[1]/2
+            sx, sy = image.width/size[0], image.height/size[1]
             image = image.transform(canvas.size, Image.Transform.AFFINE,
-                (image.width/size[0],0,-layer.x*image.width/size[0],0,image.height/size[1],-layer.y*image.height/size[1]),
+                (cos*sx,sin*sx,image.width/2-(cos*cx+sin*cy)*sx,-sin*sy,cos*sy,image.height/2+(sin*cx-cos*cy)*sy),
                 resample=Image.Resampling.BICUBIC)
+            if layer.filters:
+                f = layer.filters
+                alpha = image.getchannel('A')
+                rgb = image.convert('RGB')
+                rgb = rgb.point([round(min(255,max(0,i*f.brightness/100))) for i in range(256)]*3)
+                rgb = rgb.point([round(min(255,max(0,(i-127.5)*f.contrast/100+127.5))) for i in range(256)]*3)
+                rgb = ImageEnhance.Color(rgb).enhance(f.saturate/100)
+                rgb = Image.blend(rgb, ImageOps.grayscale(rgb).convert('RGB'), f.grayscale/100)
+                sepia = rgb.convert('RGB',(.393,.769,.189,0,.349,.686,.168,0,.272,.534,.131,0))
+                rgb = Image.blend(rgb,sepia,f.sepia/100)
+                rgb = Image.blend(rgb,ImageOps.invert(rgb),f.invert/100)
+                image = rgb.convert('RGBA')
+                image.putalpha(alpha)
+                if f.blur:
+                    image = image.filter(ImageFilter.GaussianBlur(f.blur))
             image.putalpha(image.getchannel('A').point(lambda value:round(value*layer.opacity)))
             canvas.alpha_composite(image)
             references.append(persist(canvas))
@@ -342,7 +367,12 @@ def create_app(home: Path):
             black.alpha_composite(mask)
             mask_id = persist(black)
         try:
-            req = Generate(**{key:getattr(project,key) for key in ('mode','prompt','negative','width','height','steps','cfg','seed')},references=references,mask=mask_id)
+            ratio = min(1,2048/project.width,2048/project.height,(2097152/(project.width*project.height))**.5)
+            width,height = [max(256,min(2048,round(n*ratio/32)*32)) for n in (project.width,project.height)]
+            while width*height>2097152:
+                if width>=height: width-=32
+                else: height-=32
+            req = Generate(**{key:getattr(project,key) for key in ('mode','prompt','negative','steps','cfg','seed')},width=width,height=height,references=references,mask=mask_id)
         except ValueError as e:
             raise HTTPException(422,str(e)) from e
         return generate(req)

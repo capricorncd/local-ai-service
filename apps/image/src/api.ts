@@ -1,10 +1,11 @@
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {save} from '@tauri-apps/plugin-dialog';
+import {editorId} from './editorEnvironment';
 type Connection={base:string;token:string};
 let current:Connection|undefined;
 export async function connect(){
   if(isTauri())current=await invoke<Connection>('connection');
-  else {const token=sessionStorage.getItem('image-token');if(!token)throw Error('浏览器预览需要填写图片服务 API Token');current={base:'http://127.0.0.1:19877',token};}
+  else {const token=sessionStorage.getItem(`${editorId}-token`);if(!token)throw Error('浏览器预览需要填写图片服务 API Token');current={base:'http://127.0.0.1:19877',token};}
 }
 export async function request(path:string,init?:RequestInit){
   if(!current)await connect();

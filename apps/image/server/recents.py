@@ -28,6 +28,10 @@ class RecentStore:
             return key
         for layer in value['layers']:
             layer['source'] = asset(layer['source'])
+            if layer.get('originalSource'):
+                layer['originalSource'] = asset(layer['originalSource'])
+            if layer.get('maskSource'):
+                layer['maskSource'] = asset(layer['maskSource'])
         if value['mask']:
             value['mask'] = asset(value['mask'])
         with sqlite3.connect(self.path, timeout=30) as db:
@@ -60,6 +64,10 @@ class RecentStore:
             assets = dict(db.execute('SELECT hash,data FROM recent_assets WHERE hash IN (SELECT asset FROM recent_links WHERE operation=?)',(id,)))
             for layer in value['layers']:
                 layer['source'] = assets[layer['source']]
+                if layer.get('originalSource'):
+                    layer['originalSource'] = assets[layer['originalSource']]
+                if layer.get('maskSource'):
+                    layer['maskSource'] = assets[layer['maskSource']]
             if value['mask']:
                 value['mask'] = assets[value['mask']]
             return value
