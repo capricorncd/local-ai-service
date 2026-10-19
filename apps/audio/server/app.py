@@ -10,6 +10,7 @@ import os
 import secrets
 import time
 import uuid
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from .core import Manager, connect, inside
-from .models import Config, AukRequest, ScoreEditRequest, MusicVariationRequest, MusicRequest, DenoiseRequest, SeparationRequest, SfxRequest, TtsRequest, VcRequest
+from .models import LyricsRequest, Config, AukRequest, ScoreEditRequest, MusicVariationRequest, MusicRequest, DenoiseRequest, SeparationRequest, SfxRequest, TtsRequest, VcRequest
 from .voices import VOICES, VOICE_IDS
 from .models import MusicTranscribeRequest, MusicAudioReferenceRequest, MusicSeparateRequest, MusicUploadSeparateRequest, ROOT
 from .breeze_download import BreezeDownload
@@ -62,6 +63,15 @@ def create_app(home: Path | None = None, token: str | None = None):
         if not secrets.compare_digest(x_desktop_key, desktop_key):
             raise HTTPException(403, '桌面连接已失效，请重新连接或重启应用')
 
+    @app.delete('/internal/music/jobs/{job_id}/songs/{index}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
+    async def trash_music_song(job_id: str, index: int):
+        result = await manager.trash_music_song(job_id, index)
+        with playback_lock:
+            for ticket, (path, _) in list(playback_tickets.items()):
+                if not path.is_file():
+                    playback_tickets.pop(ticket, None)
+        return result
+
     @app.delete('/internal/music/jobs/{job_id}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
     async def trash_music_job(job_id: str):
         result = await manager.trash_music_job(job_id)
@@ -79,6 +89,8 @@ def create_app(home: Path | None = None, token: str | None = None):
         if original['service'] != 'music' or original['status'] != 'succeeded' or edit.score_index >= len(scores):
             raise HTTPException(404, '原曲谱不存在')
         score = scores[edit.score_index]
+        if score['audio_index'] in original.get('deleted_indices', []):
+            raise HTTPException(404, '原曲谱不存在')
         params = {key:value for key,value in original['request'].items() if key in MusicRequest.model_fields}
         params.update(count=1, seed=min(int(params.get('seed',42))+score['audio_index'], 2**32-2), mode=score['mode'], generate_score=True, planner_lora=None)
         params['workspace'] = edit.workspace.strip()
@@ -96,12 +108,17 @@ def create_app(home: Path | None = None, token: str | None = None):
         manager.require('music')
         original = manager.job(edit.job_id)
         files = (original['result'] or {}).get('files', [])
-        if original['service'] != 'music' or original['status'] != 'succeeded' or edit.audio_index >= len(files):
+        if original['service'] != 'music' or original['status'] != 'succeeded' or edit.audio_index >= len(files) or edit.audio_index in original.get('deleted_indices', []):
             raise HTTPException(404, '原歌曲不存在或尚未完成')
         params = prepare_loras(manager.active.music.lora_dir, edit.music.model_dump())
         params['source_job_id'] = edit.job_id
         params['source_audio_index'] = edit.audio_index
+        from .music_sources import song_snapshot
+        params['source_song'] = song_snapshot(original, edit.audio_index)
+        params['source_title'] = params['source_song']['title']
         params['reference'] = edit.reference
+        if edit.action:
+            params['variation_action'] = edit.action
         if edit.reference == 'audio':
             if not Path(manager.active.music.encoder_path).is_file():
                 raise HTTPException(409, '请配置 SheetSage2 文件并重启音乐服务')
@@ -126,7 +143,7 @@ def create_app(home: Path | None = None, token: str | None = None):
     async def separate_song(edit: MusicSeparateRequest):
         original = manager.job(edit.job_id)
         files = (original['result'] or {}).get('files', [])
-        if original['service'] != 'music' or original['status'] != 'succeeded' or edit.audio_index >= len(files):
+        if original['service'] != 'music' or original['status'] != 'succeeded' or edit.audio_index >= len(files) or edit.audio_index in original.get('deleted_indices', []):
             raise HTTPException(404, '原歌曲不存在或尚未完成')
         if original['request'].get('operation') == 'separate':
             raise HTTPException(422, '请选择原曲进行人声分离')
@@ -174,6 +191,23 @@ def create_app(home: Path | None = None, token: str | None = None):
     def jobs():
         return manager.jobs()
 
+    @app.get('/v1/music/imports', dependencies=secured)
+    def imported_music():
+        return manager.imported_music()
+
+    @app.get('/v1/music/jobs/{job_id}/source', dependencies=secured)
+    def music_cover_source(job_id: str):
+        from .music_sources import cover_source
+        return cover_source(manager, job_id)
+
+    @app.get('/v1/music/jobs/{job_id}/reference-audio', dependencies=secured)
+    def music_reference_audio(job_id: str):
+        job = manager.job(job_id)
+        path = Path(job['request'].get('reference_audio_path', ''))
+        if job['service'] != 'music' or not inside(path, manager.home / 'uploads') or not path.is_file():
+            raise HTTPException(404, '参考音频不存在')
+        return FileResponse(path, filename=path.name)
+
     @app.get('/v1/jobs/{job_id}', dependencies=secured)
     def job(job_id: str):
         return manager.job(job_id)
@@ -186,7 +220,7 @@ def create_app(home: Path | None = None, token: str | None = None):
     def result_file(job_id: str, index: int):
         job = manager.job(job_id)
         files = (job['result'] or {}).get('files', [])
-        if index < 0 or index >= len(files) or not Path(files[index]['path']).is_file():
+        if index < 0 or index >= len(files) or index in job.get('deleted_indices', []) or not Path(files[index]['path']).is_file():
             raise HTTPException(404, '结果文件不存在')
         return FileResponse(files[index]['path'], filename=Path(files[index]['path']).name)
 
@@ -207,6 +241,8 @@ def create_app(home: Path | None = None, token: str | None = None):
             path = manager.sound_path(url.split('/')[3])
         elif re.fullmatch(r'/v1/voices/[^/]+/audio', url):
             path = Path(voice_path(url.split('/')[3]))
+        elif re.fullmatch(r'/v1/music/jobs/[^/]+/reference-audio', url):
+            path = Path(music_reference_audio(url.split('/')[4]).path)
         else:
             raise HTTPException(422, 'Invalid audio source')
         ticket = secrets.token_urlsafe(32)
@@ -232,7 +268,7 @@ def create_app(home: Path | None = None, token: str | None = None):
     def result_score(job_id: str, index: int, download: bool = False):
         job = manager.job(job_id)
         scores = (job['result'] or {}).get('scores', [])
-        if index < 0 or index >= len(scores):
+        if index < 0 or index >= len(scores) or scores[index]['audio_index'] in job.get('deleted_indices', []):
             raise HTTPException(404, '曲谱不存在')
         path = Path(scores[index]['path'])
         if not path.is_file() or path.suffix != '.abc' or path.stat().st_size > 1024 * 1024:
@@ -314,6 +350,7 @@ def create_app(home: Path | None = None, token: str | None = None):
             raise
         finally:
             await file.close()
+        path.with_name(path.name + '.metadata.json').write_text(json.dumps({'original_name': Path(file.filename or '').name}, ensure_ascii=False), 'utf-8')
         return {'upload_id': upload_id, 'size': size}
 
     def upload_path(upload_id):
@@ -325,7 +362,7 @@ def create_app(home: Path | None = None, token: str | None = None):
     preview_lock = asyncio.Semaphore(1)
 
     @app.post('/v1/uploads/{upload_id}/audio-preview', dependencies=secured)
-    async def audio_preview(upload_id: str, service: Literal['music', 'tts', 'vc', 'auk', 'denoise', 'separation'] = 'music'):
+    async def audio_preview(upload_id: str, service: Literal['music', 'tts', 'vc', 'auk', 'denoise', 'separation', 'lyrics', 'asr'] = 'music'):
         source = upload_path(upload_id)
         ffmpeg = getattr(manager.active, service).ffmpeg
 
@@ -379,7 +416,9 @@ def create_app(home: Path | None = None, token: str | None = None):
         if not Path(manager.active.music.encoder_path).is_file():
             raise HTTPException(409, '请配置 SheetSage2 文件并重启音乐服务')
         params = prepare_loras(manager.active.music.lora_dir, edit.music.model_dump())
-        params.update(reference_audio_path=path, reference='audio')
+        params.update(reference_audio_path=path, reference='audio', variation_action='cover')
+        from .music_sources import upload_snapshot
+        params['source_song'] = upload_snapshot(path)
         return await response_for(await manager.submit('music', params), False)
 
     @app.post('/v1/audio/edit', dependencies=secured)
@@ -452,6 +491,90 @@ def create_app(home: Path | None = None, token: str | None = None):
         params['input_path'] = upload_path(request.source_upload_id)
         params['reference_path'] = upload_path(request.reference_upload_id) if request.reference_upload_id else str(voice_path(request.target_voice))
         return await response_for(await manager.submit('vc', params), wait)
+
+    song_lyrics_lock = asyncio.Lock()
+
+    def song_lyrics_source(job_id, index):
+        song = manager.job(job_id)
+        files = (song.get('result') or {}).get('files', [])
+        if song['service'] != 'music' or song['status'] != 'succeeded' or index < 0 or index >= len(files) or index in song.get('deleted_indices', []):
+            raise HTTPException(404, '歌曲不存在')
+        if not Path(files[index]['path']).is_file():
+            raise HTTPException(404, '音频文件不存在')
+        return song, files[index]
+
+    def latest_song_lyrics(job_id, index):
+        with connect(manager.db_path) as db:
+            row = db.execute("SELECT * FROM jobs WHERE service='lyrics' AND COALESCE(json_extract(request, '$.source_audio_stale'),0)=0 AND json_extract(request, '$.source_job_id')=? AND json_extract(request, '$.source_audio_index')=? ORDER BY created DESC LIMIT 1", (job_id, index)).fetchone()
+        return manager.job_dict(row) if row else None
+
+    @app.get('/v1/music/jobs/{job_id}/songs/{index}/lyrics', dependencies=secured)
+    def get_song_lyrics(job_id: str, index: int):
+        song_lyrics_source(job_id, index)
+        return {'job': latest_song_lyrics(job_id, index)}
+
+    @app.post('/v1/music/jobs/{job_id}/songs/{index}/lyrics', dependencies=secured)
+    async def align_song_lyrics(job_id: str, index: int):
+        async with song_lyrics_lock:
+            song, source = song_lyrics_source(job_id, index)
+            previous = latest_song_lyrics(job_id, index)
+            if previous and previous['status'] in ('queued', 'running', 'succeeded'):
+                return await response_for(previous, False)
+            from .lyrics_worker import clean_lyrics
+            params = {'input_path': source['path'], 'lyrics': clean_lyrics(str(song['request'].get('lyrics') or '')),
+                      'language': 'auto', 'source_job_id': job_id, 'source_audio_index': index,
+                      'source_title': source.get('title', '')}
+            return await response_for(await manager.submit('lyrics', params), False)
+
+    @app.put('/v1/lyrics/jobs/{job_id}/timing', dependencies=secured)
+    async def save_lyrics_timing(job_id: str, edits: dict):
+        async with song_lyrics_lock:
+            job = manager.job(job_id)
+            result = job.get('result') or {}
+            if job['service'] != 'lyrics' or job['status'] != 'succeeded' or not result.get('karaoke'):
+                raise HTTPException(409, '只有已完成的歌词任务可以校正')
+            from .lyrics_worker import corrected_timeline, exports
+            try:
+                data = corrected_timeline(result['karaoke'], edits)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            lyric_files = [f for f in result['files'] if f.get('kind') == 'lyrics']
+            if not lyric_files:
+                raise HTTPException(409, '歌词输出文件不存在')
+            # Paths come exclusively from the saved job, never from the edit payload.
+            output = Path(lyric_files[0]['path']).parent
+            exports(data, output)
+            manager.update(job_id, 'succeeded', {**result, 'karaoke': data})
+            return manager.job(job_id)
+
+    from .asr_api import register_asr
+    register_asr(app, manager, secured, upload_path, upload, response_for)
+
+    @app.post('/v1/lyrics/align', dependencies=secured)
+    async def align_lyrics(request: LyricsRequest, wait: bool = False):
+        """Recognize lyrics or align supplied text; timestamps use milliseconds."""
+        params = request.model_dump()
+        params['input_path'] = upload_path(request.upload_id)
+        return await response_for(await manager.submit('lyrics', params), wait)
+
+    @app.post('/v1/lyrics/align/file', dependencies=secured)
+    async def align_lyrics_file(file: UploadFile = File(...), lyrics: str = Form('', max_length=20000),
+                                lyrics_file: UploadFile | None = File(None),
+                                language: Literal['auto', 'zh', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'] = Form('auto'),
+                                wait: bool = False):
+        manager.require('lyrics')
+        if lyrics_file is not None:
+            try:
+                if lyrics.strip():
+                    raise HTTPException(422, 'lyrics 与 lyrics_file 只能提供一个')
+                from .lyrics_worker import parse_lyrics_file
+                lyrics = parse_lyrics_file(await lyrics_file.read(100001), lyrics_file.filename)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+            finally:
+                await lyrics_file.close()
+        uploaded = await upload(file)
+        return await align_lyrics(LyricsRequest(upload_id=uploaded['upload_id'], lyrics=lyrics, language=language), wait)
 
     @app.post('/v1/denoise', dependencies=secured)
     async def denoise(request: DenoiseRequest, wait: bool = True):
@@ -548,4 +671,6 @@ def create_app(home: Path | None = None, token: str | None = None):
 
     from .audio_editor import register_audio_editor
     register_audio_editor(app, manager, secured)
+    from .music_story import register_music_story
+    register_music_story(app, manager, secured, song_lyrics_source, latest_song_lyrics)
     return app

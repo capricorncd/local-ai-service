@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import os
+import secrets
 import sqlite3
 import subprocess
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from .models import Config
 from .process_tree import ProcessTree
+from .music_duration import AudioDurations, fill_import_duration
 
 CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 AUDIO_EXTENSIONS = {'.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac', '.opus', '.aiff', '.wma'}
@@ -19,7 +21,10 @@ AUDIO_EXTENSIONS = {'.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac', '.opus', '.
 def connect(path):
     db = sqlite3.connect(path, timeout=30)
     db.row_factory = sqlite3.Row
-    db.execute('PRAGMA journal_mode=WAL')
+    # UNC paths cannot reliably share SQLite WAL memory across connections.
+    normalized = str(path).replace(chr(92), '/')
+    unc = normalized.startswith('//') and (not normalized.startswith('//?/') or normalized.startswith('//?/UNC/'))
+    db.execute('PRAGMA journal_mode=' + ('DELETE' if unc else 'WAL'))
     try:
         with db:
             yield db
@@ -40,7 +45,7 @@ class Manager:
         if self.config_path.exists():
             previous = json.loads(self.config_path.read_text('utf-8'))
             self.config = Config.model_validate(previous)
-            for service in ('tts', 'vc', 'auk'):
+            for service in ('tts', 'vc', 'auk', 'lyrics', 'asr'):
                 if service not in previous:
                     getattr(self.config, service).output_dir = str(self.home / service)
                     self.save(self.config)
@@ -52,6 +57,8 @@ class Manager:
                 self.save(self.config)
         else:
             self.config = Config()
+            self.config.asr.output_dir = str(self.home / 'asr')
+            self.config.lyrics.output_dir = str(self.home / 'lyrics')
             self.config.auk.output_dir = str(self.home / 'auk')
             self.config.tts.output_dir = str(self.home / 'tts')
             self.config.vc.output_dir = str(self.home / 'vc')
@@ -69,10 +76,12 @@ class Manager:
         self.worker_task = None
         self.scan_lock = asyncio.Lock()
         self.control_lock = asyncio.Lock()
+        self.audio_durations = AudioDurations()
         self.db_path = self.home / 'jobs.sqlite3'
         with connect(self.db_path) as db:
             db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, service TEXT, status TEXT, created REAL, updated REAL, request TEXT, result TEXT, error TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS music_trash (job_id TEXT PRIMARY KEY, directory TEXT NOT NULL, trashed_at REAL NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS music_song_trash (job_id TEXT, song_index INTEGER, directory TEXT NOT NULL, trashed_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_metadata (job_id TEXT, song_index INTEGER, title TEXT, group_name TEXT, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_workspaces (name TEXT PRIMARY KEY, created REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS music_playbacks (job_id TEXT, song_index INTEGER, played_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
@@ -91,7 +100,7 @@ class Manager:
             out.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {message}\n')
 
     async def start(self):
-        for name in ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'library'):
+        for name in ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library'):
             await self.restart(name)
         self.worker_task = asyncio.create_task(self.work())
 
@@ -105,7 +114,7 @@ class Manager:
             await self.process.wait()
 
     async def restart(self, name):
-        if name not in ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'library'):
+        if name not in ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library'):
             raise HTTPException(404, '服务不存在')
         async with self.control_lock:
             if any(j['service'] == name and j['status'] in ('queued', 'running') for j in self.jobs()):
@@ -141,6 +150,12 @@ class Manager:
                             issues.append('YuE2 权重文件不存在')
                         if not (Path(cfg.runtime_dir) / 'comfy_extras' / 'nodes_yue2.py').is_file():
                             issues.append('运行目录缺少 YuE2 支持，请使用新版 ComfyUI 运行代码')
+                    elif name == 'asr':
+                        from .asr_worker import check_models
+                        issues.extend(check_models(cfg.model_dump()))
+                    elif name == 'lyrics':
+                        from .lyrics_worker import check_models
+                        issues.extend(check_models(cfg.model_dump()))
                     elif name == 'auk':
                         from .auk_worker import check_models
                         issues.extend(check_models(cfg.model_dump()))
@@ -200,17 +215,59 @@ class Manager:
 
     def jobs(self):
         with connect(self.db_path) as db:
-            rows = db.execute('SELECT * FROM jobs WHERE id NOT IN (SELECT job_id FROM music_trash) ORDER BY created DESC LIMIT 200').fetchall()
+            rows = db.execute("SELECT * FROM jobs WHERE id NOT IN (SELECT job_id FROM music_trash) AND COALESCE(json_extract(request, '$.import_source'), '') != 'suno-library' ORDER BY created DESC LIMIT 200").fetchall()
         return [self.job_dict(row) for row in rows]
+
+    def imported_music(self):
+        # Load the library separately from the frequently polled generation queue.
+        # Join annotations in bulk; thousands of imports must not open a DB per song.
+        with connect(self.db_path) as db:
+            rows = db.execute("""SELECT j.*, m.title AS saved_title, m.group_name,
+                a.rating, a.favorite, p.played_at FROM jobs j
+                LEFT JOIN music_metadata m ON m.job_id=j.id AND m.song_index=0
+                LEFT JOIN music_annotations a ON a.job_id=j.id AND a.song_index=0
+                LEFT JOIN music_playbacks p ON p.job_id=j.id AND p.song_index=0
+                WHERE j.service='music' AND json_extract(j.request, '$.import_source')='suno-library'
+                AND j.id NOT IN (SELECT job_id FROM music_trash)
+                AND j.id NOT IN (SELECT job_id FROM music_song_trash WHERE song_index=0)
+                ORDER BY j.created DESC, j.id""").fetchall()
+        songs = []
+        recovered = []
+        for row in rows:
+            obj = {key: row[key] for key in ('id', 'service', 'status', 'created', 'updated', 'error')}
+            obj['request'] = json.loads(row['request'])
+            obj['result'] = json.loads(row['result']) if row['result'] else None
+            obj['song_metadata'] = {'0': {'title': row['saved_title'] or obj['request']['title'], 'group': row['group_name'] if row['group_name'] is not None else obj['request'].get('source_group', '')}}
+            obj['song_annotations'] = {'0': {'rating': row['rating'] or 0, 'favorite': bool(row['favorite'])}}
+            obj['played_indices'] = [0] if row['played_at'] else []
+            duration = fill_import_duration(obj, self.audio_durations, self.config.music.ffmpeg)
+            if duration is not None:
+                recovered.append((obj['id'], duration))
+            songs.append(obj)
+        self.save_import_durations(recovered)
+        return songs
+
+    def save_import_durations(self, recovered):
+        if recovered:
+            with connect(self.db_path) as db:
+                for job_id, duration in recovered:
+                    # Patch only duration fields; keep concurrent title/rating edits.
+                    db.execute("UPDATE jobs SET result=json_set(result, '$.files[0].duration', ?), request=json_set(request, '$.source_duration', ?) WHERE id=?",
+                               (duration, duration, job_id))
 
     def job_dict(self, row):
         obj = dict(row)
         obj['request'] = json.loads(obj['request'])
         obj['result'] = json.loads(obj['result']) if obj['result'] else None
+        duration = fill_import_duration(obj, self.audio_durations, self.config.music.ffmpeg)
+        if duration is not None:
+            self.save_import_durations([(obj['id'], duration)])
         if obj['service'] == 'music':
             with connect(self.db_path) as db:
                 metadata = db.execute('SELECT song_index,title,group_name FROM music_metadata WHERE job_id=?', (obj['id'],)).fetchall()
+                obj['deleted_indices'] = [r['song_index'] for r in db.execute('SELECT song_index FROM music_song_trash WHERE job_id=? ORDER BY song_index', (obj['id'],))]
                 obj['played_indices'] = [r['song_index'] for r in db.execute('SELECT song_index FROM music_playbacks WHERE job_id=?', (obj['id'],))]
+                obj['lyrics_indices'] = [r['song_index'] for r in db.execute("SELECT DISTINCT json_extract(request, '$.source_audio_index') AS song_index FROM jobs WHERE service='lyrics' AND status='succeeded' AND json_extract(request, '$.source_job_id')=? AND json_type(result, '$.karaoke')='object'", (obj['id'],))]
                 obj['song_annotations'] = {str(r['song_index']): {'rating': r['rating'], 'favorite': bool(r['favorite'])} for r in db.execute('SELECT song_index,rating,favorite FROM music_annotations WHERE job_id=?', (obj['id'],))}
             obj['song_metadata'] = {str(m['song_index']): {'title':m['title'], 'group':m['group_name']} for m in metadata}
             for m in metadata:
@@ -226,7 +283,8 @@ class Manager:
     def annotate_music(self, job_id, index, rating, favorite):
         job = self.job(job_id)
         files = (job['result'] or {}).get('files', [])
-        if job['service'] != 'music' or job['status'] != 'succeeded' or index < 0 or index >= len(files):
+        count = len(files) or (1 if job['request'].get('import_source') == 'suno-library' else 0)
+        if job['service'] != 'music' or job['status'] != 'succeeded' or index < 0 or index >= count or index in job.get('deleted_indices', []):
             raise HTTPException(404, '歌曲不存在或尚未完成')
         with connect(self.db_path) as db:
             db.execute('INSERT INTO music_annotations VALUES (?,?,?,?) ON CONFLICT(job_id,song_index) DO UPDATE SET rating=excluded.rating,favorite=excluded.favorite', (job_id, index, rating, int(favorite)))
@@ -235,7 +293,7 @@ class Manager:
     def mark_music_played(self, job_id, index):
         job = self.job(job_id)
         files = (job['result'] or {}).get('files', [])
-        if job['service'] != 'music' or job['status'] != 'succeeded' or index < 0 or index >= len(files):
+        if job['service'] != 'music' or job['status'] != 'succeeded' or index < 0 or index >= len(files) or index in job.get('deleted_indices', []):
             raise HTTPException(404, '歌曲不存在或尚未完成')
         with connect(self.db_path) as db:
             db.execute('INSERT OR IGNORE INTO music_playbacks VALUES (?,?,?)', (job_id, index, time.time()))
@@ -258,13 +316,76 @@ class Manager:
     def edit_song(self, job_id, index, title, group):
         job = self.job(job_id)
         count = len((job['result'] or {}).get('files', [])) or job['request'].get('count') or 1
-        if job['service'] != 'music' or index < 0 or index >= count:
+        if job['service'] != 'music' or index < 0 or index >= count or index in job.get('deleted_indices', []):
             raise HTTPException(404, '歌曲不存在')
         with connect(self.db_path) as db:
             db.execute('INSERT INTO music_metadata VALUES (?,?,?,?) ON CONFLICT(job_id,song_index) DO UPDATE SET title=excluded.title,group_name=excluded.group_name', (job_id,index,title,group))
             if group:
                 db.execute('INSERT OR IGNORE INTO music_workspaces VALUES (?,?)', (group, time.time()))
         return self.job(job_id)
+
+    async def trash_music_song(self, job_id, index):
+        from .recycle import recycle_directory
+        async with self.control_lock:
+            job = self.job(job_id)
+            files = (job['result'] or {}).get('files', [])
+            if job['request'].get('import_source') == 'suno-library':
+                if index != 0 or index in job.get('deleted_indices', []):
+                    raise HTTPException(404, '歌曲不存在')
+                # Imported audio belongs to Suno Library. Remove only this list entry.
+                with connect(self.db_path) as db:
+                    db.execute('INSERT INTO music_song_trash VALUES (?,?,?,?)', (job_id, index, '', time.time()))
+                return {'job_id': job_id, 'audio_index': index, 'trashed': True, 'deleted_indices': [index]}
+            if job['service'] != 'music' or index < 0 or index >= len(files) or index in job.get('deleted_indices', []):
+                raise HTTPException(404, '歌曲不存在')
+            if job['status'] != 'succeeded':
+                raise HTTPException(409, '请等待生成任务结束后再删除')
+            if len(job_id) != 32 or any(c not in '0123456789abcdef' for c in job_id):
+                raise HTTPException(409, '生成目录标识无效')
+            roots = {Path(self.active.music.output_dir).resolve(), Path(self.config.music.output_dir).resolve()}
+            candidates = [root / job_id for root in roots if (root / job_id).is_dir()]
+            if len(candidates) != 1:
+                raise HTTPException(409, '找不到唯一的生成目录，请检查歌曲输出目录配置')
+            directory = candidates[0]
+            if directory.is_symlink() or directory.is_junction() or directory.resolve().parent not in roots:
+                raise HTTPException(409, '生成目录路径无效')
+            scores = (job['result'] or {}).get('scores', [])
+            entries = [files[index]] + [score for score in scores if score['audio_index'] == index]
+            targets = {Path(entry['path']) for entry in entries}
+            if any(path.is_symlink() or path.resolve().parent != directory.resolve() or not path.is_file() for path in targets):
+                raise HTTPException(409, '歌曲文件与生成目录不匹配或文件不存在')
+            other_entries = [file for i, file in enumerate(files) if i != index] + [score for score in scores if score['audio_index'] != index]
+            if any(Path(entry['path']).resolve() in {path.resolve() for path in targets} for entry in other_entries):
+                raise HTTPException(409, '其他歌曲共用这些文件，无法单独删除')
+            with connect(self.db_path) as db:
+                pending = db.execute("SELECT request FROM jobs WHERE status IN ('queued','running')").fetchall()
+            for row in pending:
+                request = json.loads(row['request'])
+                same_song = request.get('source_job_id') == job_id and request.get('source_audio_index') in (None, index)
+                same_file = any(request.get(key) and Path(request[key]).resolve() in {path.resolve() for path in targets} for key in ('reference_audio_path', 'input_path'))
+                if same_song or same_file:
+                    raise HTTPException(409, '其他任务正在使用这首歌曲，请等待任务结束后再删除')
+            # Recycle a folder containing only this song. Keep the shared batch directory
+            # and original result indices intact so sibling URLs and references stay valid.
+            staging = directory / (f'.trash-song-{index}-' + uuid.uuid4().hex)
+            moved = []
+            try:
+                staging.mkdir()
+                for path in sorted(targets):
+                    destination = staging / path.name
+                    path.rename(destination)
+                    moved.append((path, destination))
+                await asyncio.to_thread(recycle_directory, staging)
+            except Exception as error:
+                for original, staged in reversed(moved):
+                    if staged.exists():
+                        staged.rename(original)
+                if staging.exists() and not any(staging.iterdir()):
+                    staging.rmdir()
+                raise HTTPException(409, f'无法移入回收站：{error}') from error
+            with connect(self.db_path) as db:
+                db.execute('INSERT INTO music_song_trash VALUES (?,?,?,?)', (job_id, index, str(staging), time.time()))
+            return {'job_id': job_id, 'audio_index': index, 'trashed': True, 'deleted_indices': self.job(job_id)['deleted_indices']}
 
     async def trash_music_job(self, job_id):
         from .recycle import recycle_directory
@@ -310,6 +431,27 @@ class Manager:
         with connect(self.db_path) as db:
             db.execute('UPDATE jobs SET status=?,updated=?,result=?,error=? WHERE id=?', (status, time.time(), json.dumps(result) if result is not None else None, error, job_id))
 
+    def existing_music_titles(self):
+        # Include queued submissions and the full history, beyond the UI's 200-job limit.
+        with connect(self.db_path) as db:
+            rows = db.execute("SELECT id,request,result FROM jobs WHERE service='music' AND status IN ('queued','running','succeeded') AND id NOT IN (SELECT job_id FROM music_trash)").fetchall()
+            metadata = {(row['job_id'], row['song_index']): row['title'] for row in db.execute('SELECT job_id,song_index,title FROM music_metadata')}
+            deleted = {(row['job_id'], row['song_index']) for row in db.execute('SELECT job_id,song_index FROM music_song_trash')}
+        titles = set()
+        for row in rows:
+            request = json.loads(row['request'])
+            if request.get('operation') == 'transcribe':
+                continue
+            files = json.loads(row['result'] or '{}').get('files', [])
+            saved = request.get('song_titles', [])
+            for index in range(len(files) or len(saved) or request.get('count') or 1):
+                if (row['id'], index) in deleted:
+                    continue
+                title = metadata.get((row['id'], index)) or (files[index].get('title') if index < len(files) else None) or (saved[index] if index < len(saved) else request.get('title'))
+                if title:
+                    titles.add(str(title))
+        return titles
+
     async def submit(self, name, request):
         async with self.control_lock:
             if name == 'music' and request.get('operation') == 'separate':
@@ -350,12 +492,14 @@ class Manager:
                         request[key] = cfg[key]
                 request['count'] = request.get('count') or cfg['default_count']
             if name == 'music' and request.get('operation') != 'separate':
+                if request.get('seed') == -1:
+                    request['seed'] = secrets.randbelow(2**32-1)
                 from .music_names import song_titles
                 for key in ('steps', 'cfg', 'max_duration'):
                     if request.get(key) is None:
                         request[key] = cfg[key]
                 request['count'] = request.get('count') or cfg['default_count']
-                request['song_titles'] = song_titles(request.get('title', ''), request['count'])
+                request['song_titles'] = song_titles(request.get('title', ''), request['count'], self.existing_music_titles())
             with connect(self.db_path) as db:
                 db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL,NULL)', (job_id, name, 'queued', time.time(), time.time(), json.dumps(request)))
                 if name == 'music' and request.get('operation') != 'separate' and request.get('workspace'):

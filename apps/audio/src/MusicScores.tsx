@@ -12,6 +12,7 @@ export type Score = {
     mode: string;
 };
 type ScoreJob = {
+    deleted_indices?: number[];
     id: string;
     service: string;
     status: string;
@@ -45,7 +46,7 @@ export function MusicScores({ jobs, api, download, regenerate, busy, previewTarg
         setSelected(previewTarget.url);
         openPreview();
     },[previewTarget]);
-    const entries = jobs.filter(j => j.service === 'music').flatMap(j => (j.result?.scores || []).map(s => ({ ...s, job: j })));
+    const entries = jobs.filter(j => j.service === 'music').flatMap(j => (j.result?.scores || []).filter(s=>!j.deleted_indices?.includes(s.audio_index)).map(s => ({ ...s, job: j })));
     const current = entries.find(s => s.url === selected) || entries[0];
     const url = current?.url;
     const pending = jobs.filter(j => j.service === 'music' && j.request.generate_score && ['queued', 'running'].includes(j.status));

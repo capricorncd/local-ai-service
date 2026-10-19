@@ -2,6 +2,8 @@
 
 English | [中文文档](README.zh-CN.md)
 
+The song menu can send audio, lyrics, style prompts and Karaoke data to the Story app. Missing Karaoke requires explicit alignment or a bypass; closing the alignment dialog discards the pending send. Resending requires confirmation and creates a new version with the previous script and audio retained in project history. Existing shots remain for review and production progress resets. See the [MV API](../story/docs/MV-API.md). Cards show duration as `mm:ss.milliseconds`; creation times remain in details. Download follows vocal separation, and Open Folder stays in its existing menu position.
+
 A Windows desktop manager for local AI audio services, built with **Tauri v2, Rust, React and Lucide**. Rust manages the window and process tree, a lightweight Python API serves HTTP requests, and model inference runs in app-owned Python environments. Model code is not imported into the API process.
 
 ## Features
@@ -140,6 +142,10 @@ For denoising, upload first and submit the returned `upload_id`, or use the dire
 
 ## Music workspace
 
+Click a song card to open its prompt, lyrics and saved generation parameters in the details pane. Prompts and lyrics can be copied separately. The seed defaults to `-1`. The field has a randomize button and a tooltip: only `-1` selects a fresh random seed per submission; `0` and other nonnegative seeds remain fixed. The resolved seed is saved in the job and result for parameter reuse. Cards show Stop while generating and Cancel while queued. A two-song batch shares one task, so these buttons explicitly say Stop batch or Cancel batch and apply to both songs. Cancelled cards display only their status, without a duplicate error message. Newest batches appear first, preserving the first/second order within each batch. Cover outputs are tagged Cover.
+
+New submissions check existing and queued song names across the full history, adding `_N` when needed. The red Delete song action asks for confirmation and moves only the selected audio and its score to the Recycle Bin. Other songs in the batch retain their files, indices and URLs. Job responses include `deleted_indices`; clients should omit these indices from song lists, scores and playback queues.
+
 Expand **Creative presets and styles** for accompaniment rearrangement, a manually specified source BPM, full-song development, reference-style arrangements, male/female vocals and instrumental BGM. Twelve style buttons include Chinese traditional-inspired, playful Chinese fantasy, pop, rock, folk, electronic dance, jazz, easy listening, cinematic, Lo-fi, ambient and anime pop. Buttons fill editable prompts without submitting a job. Target minutes are sent as `max_duration` in seconds; this is a cap, not a guaranteed length or continuation. BPM and vocal preferences are prompt guidance, not precise controls.
 
 Blank lyrics default to `[Instrumental]` with no-vocal guidance. Blank style does not force a genre, with or without references: no random style or source style is automatically filled in. Only no-vocal guidance is added when lyrics are blank. This lets the model choose, but does not imply automatic genre recognition or faithful style matching. See [preset behavior and research sources](docs/music-presets.md) (Chinese).
@@ -172,7 +178,7 @@ Completed tracks support independent 1–5 star ratings and favorites, saved in 
 
 Form drafts are saved locally as you edit and restored on reopening, including the last page/workspace, generation text, options and reference audio/video (cached in IndexedDB). Removing a reference also removes its cached draft. Drafts do not submit jobs automatically or apply unsaved service configuration. Desktop and browser drafts are separate; clearing application/browser storage removes them. Large media may fail to cache if local storage is full.
 
-Optional `title` accepts up to 120 characters. Blank titles use local submission time in `yyyyMMdd-hhmmss_n` format (24-hour clock, numbering from 1). A supplied title is used directly for one song; two receive `_1` and `_2`. Song and score results include titles. Invalid Windows filename characters become underscores, and separate job directories prevent same-title collisions.
+Optional `title` accepts up to 120 characters. Blank titles use local submission time in `yyyyMMdd-hhmmss_n` format (24-hour clock, numbering from 1). A supplied title is used directly for one song; two receive `_1` and `_2`. Song and score results include titles. Invalid Windows filename characters become underscores. Repeated names receive an increasing `_N` suffix before the job is queued; jobs also retain separate output directories.
 
 The song list shows generating/completed songs and playback/download controls. Rename individual songs, create or assign groups, clear a group, and filter by group or track type. Metadata is stored in SQLite and can be edited while queued or running without being overwritten on completion. Original files and download URLs remain intact; app downloads use the updated title. The list covers the latest 200 jobs.
 
@@ -360,3 +366,13 @@ With `?wait=false`, single modes return the existing job object; `both` returns 
 `title` is optional and names music stems. `segment_seconds` and `max_duration` apply only to speaker separation; HDemucs uses its existing fixed chunking and 900-second limit. Music mode requires the music service; both requires both services. Models run sequentially through the shared queue.
 
 Playback mode cycles from Play in order (no repeat, default) → Repeat one → Repeat list via the button left of Configure. The song queue follows the visible workspace/search/filter order when playback is started. Repeat list wraps to the first track; sequential playback stops at the end. The mode is saved locally; restarting does not automatically start playback.
+
+## Lyrics recognition and karaoke timing
+
+The Lyrics alignment panel accepts audio/video and optional TXT, LRC or Suno JSON lyrics, provides synchronized preview, and exports JSON/LRC/SRT/ASS. Local applications can upload audio and optional lyrics through `/v1/lyrics/align/file`, then retrieve millisecond timing data through the shared job API.
+
+Install the isolated runtime with `scripts/setup-lyrics.ps1`; use `-DownloadModel` explicitly to download the model. See [Lyrics API](docs/lyrics-api.md) for authentication, uploads, polling and the timing schema.
+
+## Local dialogue transcription
+
+The Speech Recognition service reuses the local lyrics runtime and Faster-Whisper model. It supports mixed-language dialogue and TXT/SRT/JSON/Timeline exports with an empty media track. Recognition preserves the original language; translation is separate. See [usage and API](docs/asr-api.md).

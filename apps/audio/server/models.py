@@ -133,7 +133,32 @@ class AukRequest(StrictModel):
         return self
 
 
+class LyricsConfig(StrictModel):
+    enabled: bool = True
+    python: str = str(ROOT / 'runtimes/lyrics/Scripts/python.exe')
+    model_dir: str = str(ROOT / 'runtimes/models/faster-whisper-large-v3')
+    output_dir: str = ''
+    ffmpeg: str = str(ROOT / 'runtimes/ffmpeg/bin/ffmpeg.exe')
+    device: Literal['cuda', 'cpu'] = 'cpu'
+    max_duration: int = Field(900, ge=1, le=7200)
+    timeout_seconds: int = Field(3600, ge=30, le=14400)
+
+class LyricsRequest(StrictModel):
+    upload_id: str = Field(min_length=1, max_length=100)
+    lyrics: str = Field('', max_length=20000)
+    language: Literal['auto', 'zh', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'] = 'auto'
+
+class AsrConfig(LyricsConfig):
+    max_duration: int = Field(1800, ge=1, le=7200)
+
+class AsrRequest(StrictModel):
+    upload_id: str = Field(min_length=1, max_length=100)
+    language: Literal['auto', 'zh', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'] = 'auto'
+    multilingual: bool = True
+
 class Config(StrictModel):
+    asr: AsrConfig = Field(default_factory=AsrConfig)
+    lyrics: LyricsConfig = Field(default_factory=LyricsConfig)
     auk: AukConfig = Field(default_factory=AukConfig)
     tts: TtsConfig = Field(default_factory=TtsConfig)
     vc: VcConfig = Field(default_factory=VcConfig)
@@ -163,7 +188,7 @@ class MusicRequest(StrictModel):
     style: str = Field('', max_length=4000)
     vocal_gender: Literal['default', 'male', 'female'] = 'default'
     count: int | None = Field(None, ge=1, le=2)
-    seed: int = Field(42, ge=0, le=2**32-2)
+    seed: int = Field(-1, ge=-1, le=2**32-2)
     steps: int | None = Field(None, ge=1, le=100)
     cfg: float | None = Field(None, ge=0, le=20)
     max_duration: float | None = Field(None, ge=1, le=900)
@@ -310,6 +335,7 @@ class MusicVariationRequest(StrictModel):
     job_id: str
     audio_index: int = Field(ge=0)
     reference: Literal['audio', 'score']
+    action: Literal['cover', 'remix', 'score', 'lyrics'] | None = None
     music: MusicRequest
     abc: str | None = Field(None, min_length=1, max_length=100000)
 

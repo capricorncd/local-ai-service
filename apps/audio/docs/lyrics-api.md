@@ -1,0 +1,95 @@
+# 歌词识别与 Karaoke 时间数据 API
+
+音频应用新增「歌词对齐」板块。上传音频或视频，歌词留空时自动识别；填写歌词时先通过识别结果定位每行演唱区间，再在区间内对齐，减少长间奏与重复副歌错位。支持导入 UTF-8 TXT/LRC/Suno JSON，结果保存在任务记录，支持同步试听与 JSON、LRC、SRT、ASS 下载。当前不自动分离人声，密集伴奏可先使用人声分离；输入人声音轨必须保留原曲的前奏与静音长度。
+
+## 运行环境
+
+运行 `apps/audio/scripts/setup-lyrics.ps1` 安装独立运行环境；带 `-DownloadModel` 时下载默认 faster-whisper-large-v3 模型（约 3 GB），也可以配置已有完整本地模型目录。推理不会联网下载模型。
+
+配置项：`lyrics.python`、`model_dir`、`ffmpeg`、`output_dir`、`device`、`max_duration`、`timeout_seconds`。默认 CPU，最大 900 秒；CUDA 需要另行准备匹配的运行库。修改配置后重启歌词服务。模型按任务加载，任务结束释放进程，与其他生成任务共享串行队列。
+
+## 上传音频与歌词
+
+默认服务地址 `http://127.0.0.1:19876`，业务接口需要 `Authorization: Bearer <API_KEY>`，仅监听本机。
+
+`POST /v1/lyrics/align/file` 接受 multipart：
+
+- `file`：音频或视频文件，最大 512 MB，沿用上传接口支持的扩展名。
+- `lyrics`：可选文本，最多 20,000 字符，按实际演唱顺序逐行填写，包含重复副歌。留空自动识别。
+- `lyrics_file`：可选的 UTF-8 TXT、LRC 或 Suno JSON 文件，最大 100 KB，与 `lyrics` 二选一。JSON 只读取 `lyrics` 字段，忽略提示词、链接及其他元数据。
+- `language`：`auto`（默认）、`zh`、`en`、`ja`、`ko`、`de`、`fr`、`es`、`it`、`pt`、`ru`。
+
+只处理第一条音轨。音频超过配置时长会拒绝处理，不截断。歌词的结构标签、LRC 时间戳和空行会清理。
+
+```python
+import os
+import time
+from pathlib import Path
+import requests
+
+base = 'http://127.0.0.1:19876'
+headers = {'Authorization': 'Bearer ' + os.environ['LOCAL_AI_API_KEY']}
+with open('song.mp3', 'rb') as audio:
+    response = requests.post(base + '/v1/lyrics/align/file', headers=headers,
+        files={'file': ('song.mp3', audio, 'audio/mpeg')},
+        data={'lyrics': Path('lyrics.txt').read_text(encoding='utf-8'), 'language': 'zh'},
+        timeout=60)
+response.raise_for_status()
+job = response.json()
+while job['status'] in ('queued', 'running'):
+    time.sleep(1)
+    response = requests.get(base + '/v1/jobs/' + job['id'], headers=headers, timeout=30)
+    response.raise_for_status()
+    job = response.json()
+if job['status'] != 'succeeded':
+    raise RuntimeError(job.get('error') or job['status'])
+for line in job['result']['karaoke']['lines']:
+    for word in line['words']:
+        print(word['text'], word['start_ms'], word['end_ms'], word['needs_review'])
+for file in job['result']['files']:
+    if file['kind'] == 'lyrics':
+        response = requests.get(base + file['url'], headers=headers, timeout=60)
+        response.raise_for_status()
+        Path('karaoke.' + file['format']).write_bytes(response.content)
+```
+
+也可以先 `POST /v1/uploads` 获取 `upload_id`，再 `POST /v1/lyrics/align`：
+
+```json
+{"upload_id":"<上传返回的 ID>","lyrics":"第一句\n第二句","language":"zh"}
+```
+
+两个提交接口默认 `wait=false`，返回 HTTP 202、任务对象及 `Location`。查询 `GET /v1/jobs/{id}`；取消 `DELETE /v1/jobs/{id}`。`?wait=true` 成功直接返回 `{id,status,files,karaoke,model}`，失败/取消返回 HTTP 500 和任务对象。长音频建议使用异步轮询，避免客户端超时。参数错误为 422，上传不存在为 404，服务未就绪为 503，队列已满为 429。
+
+## 时间数据约定
+
+异步结果为 `job.result.karaoke`；同步结果为 `karaoke`：
+
+- `version: 1`，`time_unit: "ms"`，`language`，`duration_ms`。
+- `source: "recognized" | "supplied"`，`input_lyrics` 保留清理后的给定歌词。
+- `timing_method: "whisper_cross_attention_dtw"`，`granularity: "model_word"`。
+- `lines[]`：`text`、`start_ms`、`end_ms`、`needs_review`、`words[]`。
+- `words[]`：`text`、`start_ms`、`end_ms`、`probability`、`needs_review`。
+- `warnings[]`、`review_count`。
+
+时间相对原始音轨，单位毫秒。中文通常按字，英文按词；同一模型 token 的汉字可能成组保留，不平均拆分。模型分数不是经过校准的准确率；拖长音、合唱和重复副歌需要试听校正。
+
+不合法、零长度、重叠的字词时间设为 `null`，并标记待校正。低分但有效的时间保留并标记。JSON 保留所有返回字词；LRC/SRT/ASS 跳过含未知时间的行，避免伪造时间。JSON 可供外部编辑器修改。
+
+`files[]` 返回 JSON、按行 LRC、SRT、逐词高亮 ASS，以及 16 kHz 单声道 WAV 试听文件。文本数据 `kind: "lyrics"`，试听 `kind: "audio"`。通过返回的 `url` 带 Bearer 下载，不依赖服务器文件路径。ASS 通过 `\kf` 高亮，并保留字词间的时间间隙。上传原文件不修改，上传与结果沿用现有任务存储规则。
+
+## 已生成歌曲的 Karaoke
+
+音乐生成列表中的“歌词对齐”打开 Karaoke 弹窗，使用原歌曲播放，按已估计的字词时间渐进高亮。点击歌词跳转，支持暂停和拖动。
+
+- `POST /v1/music/jobs/{job_id}/songs/{index}/lyrics`：直接使用该歌曲的音频及原生成歌词，返回 202 任务；歌词为空则自动识别。复用排队中、执行中或已成功的关联任务，失败或取消后可重试。
+- `GET /v1/music/jobs/{job_id}/songs/{index}/lyrics`：返回 `{ "job": ... }`，尚未对齐则 job 为 null。
+- 两个接口均要求 Bearer Token，index 从 0 开始；来源必须是已完成的音乐任务。结果使用相同的 karaoke JSON 和字幕下载协议。
+
+关联持久保存于任务请求的 source_job_id、source_audio_index，不受最近 200 条记录限制。高亮依据音频 currentTime；未知时间不进行推测高亮。
+
+## 手动校正
+
+`PUT /v1/lyrics/jobs/{job_id}/timing`（Bearer 认证）接收 Karaoke 数据中的 `lines[].words[]` 时间编辑，返回更新后的完整任务。只更新已完成歌词任务的时间；文本、音频路径及模型元数据保留服务端原值。字词时间为整数毫秒，必须在音频时长内、开始早于结束且顺序无重叠；未知时间的 start_ms/end_ms 同时为 null。行时间及 review_count 由字词重新计算，结果增加 `manually_edited: true`，同时更新 JSON/LRC/SRT/ASS 文件。校正不会再次运行识别模型。
+
+歌词对齐界面提供逐行起止时间、当前播放位置打点及字词微调。时间统一显示为 `mm:ss.xxx`。调整行时间按比例缩放已有字词；缺少字词时间时按文本长度分配估计时间并保留待校正标记。音乐任务返回 `lyrics_indices` 标识已有字幕的音轨，列表在歌谱后提供“歌词”入口；主播放器播放时在顶部显示同步 Karaoke。

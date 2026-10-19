@@ -134,7 +134,16 @@ fn main() {
         .setup(|app| {
             let exe_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
             let project = if exe_dir.join("runtimes/api/Scripts/python.exe").is_file() {exe_dir} else {PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()};
-            let home = app.path().app_data_dir()?;
+            // A local locator keeps the same library when launched from packaged hosts
+            // whose Windows AppData paths can be virtualized. No database is copied.
+            let locator = project.join("data/audio-home.json");
+            let home = if locator.is_file() {
+                let path: PathBuf = serde_json::from_slice(&fs::read(&locator)?)?;
+                if !path.is_absolute() || !path.join("jobs.sqlite3").is_file() {
+                    return Err("配置的数据目录无效，已停止启动以避免创建空数据库".into());
+                }
+                path
+            } else { app.path().app_data_dir()? };
             fs::create_dir_all(&home)?;
             let bootstrap = fs::read(home.join("runtime.json")).ok().and_then(|s|serde_json::from_slice(&s).ok()).unwrap_or(Bootstrap { python: project.join("runtimes/api/Scripts/python.exe").to_string_lossy().into(), port:19876 });
             let packaged = app.path().resource_dir()?.join("server/run.py");

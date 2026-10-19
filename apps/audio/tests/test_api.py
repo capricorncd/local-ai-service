@@ -313,7 +313,7 @@ def test_desktop_variation_references_and_isolation(tmp_path, monkeypatch):
             db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,NULL)',('source','music','succeeded',0,0,'{}',json.dumps(result)))
         submit=AsyncMock(return_value={'id':'new','status':'queued'})
         monkeypatch.setattr(manager,'submit',submit)
-        payload={'job_id':'source','audio_index':0,'reference':'audio','music':{'lyrics':'changed words','style':'jazz','mode':'melody'}}
+        payload={'job_id':'source','audio_index':0,'reference':'audio','action':'cover','music':{'lyrics':'changed words','style':'jazz','mode':'melody'}}
         url='/internal/music/variation'
         assert client.post(url,json=payload,headers={'Authorization':'Bearer public'}).status_code==403
         client.headers['X-Desktop-Key']=(tmp_path/'desktop-token').read_text()
@@ -321,6 +321,12 @@ def test_desktop_variation_references_and_isolation(tmp_path, monkeypatch):
         params=submit.call_args.args[1]
         assert params['reference_audio_path']==str(audio) and params['lyrics']=='changed words'
         assert params['style']=='jazz' and params['source_job_id']=='source'
+        assert params['variation_action']=='cover'
+        assert params['source_song']['job_id']=='source'
+        assert params['source_song']['title']=='song'
+        assert params['source_title']=='song'
+        assert client.post(url,json={**payload,'action':'remix'}).status_code==202
+        assert submit.call_args.args[1]['variation_action']=='remix'
         blank_style = {**payload, 'music': {**payload['music'], 'style': ' '}}
         assert client.post(url, json=blank_style).status_code == 202
         assert submit.call_args.args[1]['style'] == ''
@@ -328,7 +334,7 @@ def test_desktop_variation_references_and_isolation(tmp_path, monkeypatch):
             db.execute('UPDATE jobs SET request=? WHERE id=?', (json.dumps({'style': 'acoustic folk'}), 'source'))
         assert client.post(url, json=blank_style).status_code == 202
         assert submit.call_args.args[1]['style'] == ''
-        payload['reference']='score';payload['abc']='X:1\nK:D\nDEFG|'
+        payload['reference']='score';payload['action']='score';payload['abc']='X:1\nK:D\nDEFG|'
         assert client.post(url,json=payload).status_code==202
         assert submit.call_args.args[1]['abc']==payload['abc']
         assert 'reference_audio_path' not in submit.call_args.args[1]
@@ -360,6 +366,9 @@ def test_uploaded_music_reference(tmp_path, monkeypatch):
         params = submit.call_args.args[1]
         assert Path(params['reference_audio_path']).read_bytes() == b'audio'
         assert params['lyrics'] == 'new lyrics' and params['mode'] == 'melody'
+        assert params['variation_action'] == 'cover'
+        assert params['source_song']['title'] == 'reference.mp3'
+        assert params['source_song']['original_name_saved'] is True
         assert client.post(url, json={**payload, 'music': {'style': '', 'lyrics': ''}}).status_code == 202
         assert submit.call_args.args[1]['lyrics'] == '[Instrumental]'
         assert submit.call_args.args[1]['style'].startswith('Instrumental only')

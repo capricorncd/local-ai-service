@@ -19,7 +19,7 @@ export function uploadReference(file: File, api: Api) {
 
 export function ReferenceMedia({file, onChange, disabled = false, api, service, label, help}: {
   file: File|null; onChange: (file: File|null) => void; disabled?: boolean;
-  api: Api; service: 'music'|'tts'|'vc'|'auk'|'denoise'|'separation'; label?: string; help?: string;
+  api: Api; service: 'music'|'tts'|'vc'|'auk'|'denoise'|'separation'|'lyrics'|'asr'; label?: string; help?: string;
 }) {
   const apiReady = useContext(ApiReadyContext);
   const video = !!file && /\.(mp4|mov|mkv|webm|avi)$/i.test(file.name);

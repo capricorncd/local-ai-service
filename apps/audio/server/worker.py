@@ -13,6 +13,14 @@ def probe(service, cfg):
         required += ['torchaudio', 'safetensors', 'transformers', 'comfy_kitchen', 'comfy_aimdo', 'av', 'scipy', 'einops', 'sentencepiece']
         if not (Path(cfg['runtime_dir']) / 'comfy_extras' / 'nodes_yue2.py').is_file():
             raise RuntimeError('运行目录缺少 comfy_extras/nodes_yue2.py')
+    elif service == 'asr':
+        required = ['faster_whisper', 'numpy', 'soundfile']
+        if not shutil.which(cfg['ffmpeg']):
+            raise RuntimeError('找不到 FFmpeg 可执行文件')
+    elif service == 'lyrics':
+        required += ['stable_whisper', 'faster_whisper', 'opencc']
+        if not shutil.which(cfg['ffmpeg']):
+            raise RuntimeError('找不到 FFmpeg 可执行文件')
     elif service == 'auk':
         required += ['auk', 'transformers', 'qwen_omni_utils', 'omegaconf', 'torchdiffeq', 'x_transformers']
         if not shutil.which(cfg['ffmpeg']):
@@ -30,6 +38,14 @@ def probe(service, cfg):
     missing = [name for name in required if importlib.util.find_spec(name) is None]
     if missing:
         raise RuntimeError('Python 环境缺少依赖: ' + ', '.join(missing))
+
+def asr(cfg, request, output):
+    from asr_worker import generate
+    return generate(cfg, request, output)
+
+def lyrics(cfg, request, output):
+    from lyrics_worker import generate
+    return generate(cfg, request, output)
 
 def music(cfg, request, output):
     if request.get('operation') == 'transcribe':
