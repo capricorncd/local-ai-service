@@ -35,12 +35,38 @@ class Shot(BaseModel):
     audio_duration: float = Field(default=0, ge=0, allow_inf_nan=False)
 
 
+class MVStep(BaseModel):
+    status: Literal['pending', 'in_progress', 'needs_review', 'completed', 'failed'] = 'pending'
+    actor: str = ''
+    note: str = ''
+    updated_at: str = ''
+
+
+class MVPlan(BaseModel):
+    source: Literal['suno', 'audio'] = 'suno'
+    song_key: str = Field(min_length=1, max_length=500)
+    song_title: str = ''
+    lyrics: str = Field(default='', max_length=20000)
+    style_prompt: str = Field(default='', max_length=20000)
+    duration_ms: int = Field(default=0, ge=0, le=3600000)
+    instrumental: bool = False
+    audio: str = ''
+    karaoke: dict | None = None
+    source_job_id: str = ''
+    source_audio_index: int = Field(default=0, ge=0)
+    import_version: int = Field(default=1, ge=1)
+    transfer_id: str = ''
+    transfer_fingerprint: str = ''
+    steps: dict[str, MVStep] = Field(default_factory=dict)
+
+
 class Episode(BaseModel):
     id: str = Field(default_factory=uid)
     title: str = '第1话'
     kind: Literal['episode', 'special'] = 'episode'
     script: str = ''
     shots: list[Shot] = Field(default_factory=list)
+    mv: MVPlan | None = None
 
 
 class Chapter(BaseModel):

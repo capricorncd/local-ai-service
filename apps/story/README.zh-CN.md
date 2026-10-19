@@ -24,6 +24,7 @@
 
 - [外部 AI Agent 操作 Skill](skills/story-agent/SKILL.md)：将整个 `skills/story-agent` 文件夹交给其他 AI，按需读取附带参考文档，通过 API 创建与编辑故事和分镜。
 - [Agent API 与调用示例](docs/API.md)
+- [Suno 歌曲加入 MV 制作计划与进度接口](docs/MV-API.md)：导入歌词和风格，在剧本应用继续操作；当前进度手动登记。
 - [文字分镜 Skill](skills/comic-script/SKILL.md)
 
 测试：`npm run story:test`。前端构建：`npm run story:build`。

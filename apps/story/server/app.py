@@ -408,4 +408,6 @@ def create_app(home: Path):
     from mobile import register_mobile
     register_mobile(app,store,secured)
     register_agent_api(app,store,secured)
+    from mv_plans import register_mv_api
+    register_mv_api(app,store,secured)
     return app

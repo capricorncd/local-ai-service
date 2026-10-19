@@ -123,7 +123,7 @@ class Store:
         row = db.execute('SELECT id FROM projects WHERE name_key=? AND id<>?', (project.name.strip().casefold(), project.id)).fetchone()
         if row: raise HTTPException(409, '项目名称已存在，请使用其他名称')
 
-    def save(self, id, project, reason='自动保存'):
+    def save(self, id, project, reason='自动保存', *, mv_control=False):
         with self.lock, closing(self.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT document, directory FROM projects WHERE id=?', (id,)).fetchone()
@@ -132,6 +132,21 @@ class Store:
             if project.id != id or project.revision != old.revision:
                 raise HTTPException(409, '项目已在其他窗口修改，请保留当前草稿后重新打开项目')
             project = project.model_copy(deep=True)
+            # Progress is server-owned. Generic UI/agent writes may edit content,
+            # but cannot overwrite progress or replace a song's persistent identity.
+            old_episodes = {e.id: e for c in old.chapters for e in c.episodes}
+            for c in project.chapters:
+                for e in c.episodes:
+                    before = old_episodes.get(e.id)
+                    if not mv_control:
+                        if e.mv and (not before or not before.mv):
+                            raise HTTPException(422, '请使用 MV 计划接口创建歌曲关联')
+                        if before and before.mv:
+                            if not e.mv or (e.mv.source, e.mv.song_key) != (before.mv.source, before.mv.song_key):
+                                raise HTTPException(422, 'MV 歌曲关联不能通过普通保存修改')
+                            e.mv.steps = before.mv.model_copy(deep=True).steps
+                    if e.mv and e.mv.audio:
+                        self.media(id, e.mv.audio)
             sync_asset_references(project, old)
             project.name = project.name.strip() or project.id
             if project.model_dump(exclude={'revision', 'updated'}) == old.model_dump(exclude={'revision', 'updated'}):
