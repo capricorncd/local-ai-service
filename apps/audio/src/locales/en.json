@@ -851,5 +851,11 @@
   "音频波形，拖动选择片段": "Audio waveform; drag to select a section",
   "编辑器当前支持最长 30 分钟音频": "The editor currently supports audio up to 30 minutes.",
   "无法读取音频": "Unable to read audio",
+  "增强弱音细节": "Enhance quiet detail",
+  "按住 Ctrl 滚动鼠标，以指针位置缩放波形；普通滚动不缩放。": "Hold Ctrl and scroll to zoom around the pointer. Normal scrolling does not zoom.",
+  "仅增强波形显示，让轻微杂音更容易看见，不改变音频音量或削波警告阈值。": "Enhances the waveform display to reveal quiet noise without changing audio volume or clipping thresholds.",
+  "删除定位点之前": "Delete before cursor",
+  "删除定位点之后": "Delete after cursor",
+  "删除片段": "Delete clip",
   "搜索工作区、歌名或歌词": "Search workspaces, song titles or lyrics"
 }
