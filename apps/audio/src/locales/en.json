@@ -850,5 +850,6 @@
   "默认保留带 original 后缀的原音频备份；勾选后不保留原音频。": "By default the original is backed up with an original suffix. Checking this removes that backup step.",
   "音频波形，拖动选择片段": "Audio waveform; drag to select a section",
   "编辑器当前支持最长 30 分钟音频": "The editor currently supports audio up to 30 minutes.",
-  "无法读取音频": "Unable to read audio"
+  "无法读取音频": "Unable to read audio",
+  "搜索工作区、歌名或歌词": "Search workspaces, song titles or lyrics"
 }
