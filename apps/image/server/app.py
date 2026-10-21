@@ -16,8 +16,10 @@ from fastapi import FastAPI, Depends, HTTPException, UploadFile, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
-from domain import Config, Generate, Project, inspect_models, build_prompt
+from domain import Config, Generate, Project, ImageDescription, inspect_models, inspect_lora, build_prompt
+import png_metadata
 from recents import RecentStore
+from model_catalog import discover
 
 Image.MAX_IMAGE_PIXELS = 20_000_000
 
@@ -166,7 +168,9 @@ def create_app(home: Path):
     @app.get('/v1/config', dependencies=[Depends(auth)])
     def get_config():
         cfg = config()
-        return {'config': cfg.model_dump(), 'models': inspect_models(cfg),
+        catalog = discover(cfg)
+        return {'config': {**cfg.model_dump(), **{k:v for k,v in catalog['defaults'].items() if not getattr(cfg,k)}},
+                'catalog':catalog, 'models': inspect_models(cfg) + [{**m,'role':'krea2_'+m['role']} for m in inspect_models(cfg,'krea2')],
                 'runtime_checks': {'python':Path(cfg.python).is_file(), 'core':(Path(cfg.core) / 'comfy/text_encoders/qwen_image21.py').is_file()},
                 'runtime_ready': Path(cfg.python).is_file() and (Path(cfg.core) / 'comfy/text_encoders/qwen_image21.py').is_file()}
 
@@ -202,10 +206,27 @@ def create_app(home: Path):
     @app.post('/v1/jobs', status_code=202, dependencies=[Depends(auth)])
     def generate(req: Generate):
         cfg = config()
-        missing = [m['role'] for m in inspect_models(cfg) if not m['ready']]
+        catalog = discover(cfg)
+        if req.model_file and Path(req.model_file) not in [Path(m['path']) for m in catalog[req.engine]]:
+            raise HTTPException(409, 'Selected model is not in the configured model list; refresh Settings')
+        if req.engine == 'krea2':
+            cfg = cfg.model_copy(update={k:v for k,v in catalog['defaults'].items() if k.startswith('krea2_')})
+            if req.model_file:
+                cfg = cfg.model_copy(update={'krea2_model':req.model_file})
+            checks = inspect_models(cfg, 'krea2')
+        else:
+            if req.model_file:
+                cfg = cfg.model_copy(update={'model':req.model_file})
+            checks = inspect_models(cfg)
+        missing = [m['role'] for m in checks if not m['ready']]
         if missing:
             raise HTTPException(409, f'Model files missing or incomplete: {", ".join(missing)}')
-        if not Path(cfg.python).is_file() or not (Path(cfg.core) / 'comfy/text_encoders/qwen_image21.py').is_file():
+        if req.lora:
+            adapter = inspect_lora(req.lora)
+            if not adapter['ready']:
+                raise HTTPException(409, f"LoRA unavailable: {adapter['error']}")
+        encoder_module = 'krea2.py' if req.engine == 'krea2' else 'qwen_image21.py'
+        if not Path(cfg.python).is_file() or not (Path(cfg.core) / 'comfy/text_encoders' / encoder_module).is_file():
             raise HTTPException(409, 'Install the image runtime first: apps/image/scripts/setup.ps1')
         for ref in req.references:
             uploaded(ref)
@@ -246,6 +267,32 @@ def create_app(home: Path):
         if not job['file'] or not Path(job['file']).is_file():
             raise HTTPException(404, 'Image unavailable')
         return FileResponse(job['file'], media_type='image/png', filename=f'{id}.png')
+
+    @app.put('/v1/jobs/{id}/metadata', dependencies=[Depends(auth)])
+    def describe_image(id: str, description: ImageDescription):
+        job = row(id)
+        if job['status'] != 'completed' or not job['file'] or not Path(job['file']).is_file():
+            raise HTTPException(409, 'Image is not ready')
+        path = Path(job['file'])
+        try:
+            with lock:
+                record = png_metadata.read(path)
+                if record is None:
+                    # Never turn a reconstructed prompt into an original prompt.
+                    record = {'schema_version':1, 'generation_prompt':None, 'generation_prompt_status':'unavailable',
+                              'generation_prompt_source':'No verified generation prompt embedded in this image',
+                              'generation_mode':'unknown', 'reference_images':[]}
+                record.update(description.model_dump())
+                record['asset_name'] = description.asset_name.strip() or id
+                record['description_source'] = '用户根据保存预览确认的画面描述'
+                record.setdefault('observed_differences', '')
+                result = png_metadata.write(path, record, path.parent / 'metadata-backups')
+                verified = png_metadata.read(path)
+                if verified != record:
+                    raise ValueError('Image metadata read-back mismatch')
+            return {'metadata':verified, 'pixel_data_sha256':result['pixel_data_sha256']}
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise HTTPException(500, f'Metadata could not be saved: {error}') from error
 
     @app.post('/v1/jobs/{id}/reference', dependencies=[Depends(auth)])
     def reuse(id: str):
@@ -372,7 +419,7 @@ def create_app(home: Path):
             while width*height>2097152:
                 if width>=height: width-=32
                 else: height-=32
-            req = Generate(**{key:getattr(project,key) for key in ('mode','prompt','negative','steps','cfg','seed')},width=width,height=height,references=references,mask=mask_id)
+            req = Generate(**{key:getattr(project,key) for key in ('mode','prompt','negative','steps','cfg','seed','lora','lora_strength')},width=width,height=height,references=references,mask=mask_id)
         except ValueError as e:
             raise HTTPException(422,str(e)) from e
         return generate(req)

@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 import json
 import struct
+from model_catalog import discover
 
 ROOT = Path(__file__).resolve().parents[3]
 MODES = ('text', 'continue', 'transparent', 'extract', 'panorama', 'fidelity', 'brush', 'circle', 'mask', 'alpha', 'multi')
@@ -17,18 +18,27 @@ class Config(BaseModel):
     model: str = MODEL_NAMES['model']
     vae: str = MODEL_NAMES['vae']
     encoder: str = MODEL_NAMES['encoder']
+    lora_dir: str = ''
+    krea2_model_dir: str = ''
+    krea2_model: str = ''
+    krea2_vae: str = ''
+    krea2_encoder: str = ''
+    krea2_lora_dir: str = ''
     python: str = str(ROOT / 'runtimes/image/Scripts/python.exe')
     core: str = str(ROOT / 'runtimes/image-core')
 
-    def paths(self):
+    def paths(self, engine='qwen_image21'):
+        if engine == 'krea2':
+            defaults = discover(self)['defaults']
+            return {key:Path(defaults['krea2_'+key]) for key in MODEL_NAMES}
         return {key: Path(self.model_dir) / getattr(self, key) for key in MODEL_NAMES}
 
-def inspect_models(config):
+def inspect_models(config, engine='qwen_image21'):
     result = []
-    for role, path in config.paths().items():
+    for role, path in config.paths(engine).items():
         error = None
         try:
-            if not str(getattr(config, role)).strip() or (not config.model_dir.strip() and not Path(getattr(config, role)).is_absolute()):
+            if not path.is_absolute():
                 raise ValueError('Please select a model directory or an absolute model file path in Settings')
             with path.open('rb') as f:
                 size = struct.unpack('<Q', f.read(8))[0]
@@ -43,7 +53,33 @@ def inspect_models(config):
         result.append({'role': role, 'path': str(path), 'ready': error is None, 'error': error})
     return result
 
+def inspect_lora(filename):
+    path = Path(filename)
+    try:
+        if not path.is_absolute() or path.suffix.lower() != '.safetensors':
+            raise ValueError('Select an absolute .safetensors LoRA file path')
+        with path.open('rb') as f:
+            size_bytes = f.read(8)
+            if len(size_bytes) != 8:
+                raise ValueError('Incomplete safetensors file')
+            size = struct.unpack('<Q', size_bytes)[0]
+            if not 2 <= size <= 32 * 1024 * 1024:
+                raise ValueError('Invalid safetensors header')
+            header = json.loads(f.read(size))
+        tensors = {k:v for k,v in header.items() if k != '__metadata__'}
+        if not tensors or max(v['data_offsets'][1] for v in tensors.values()) + size + 8 != path.stat().st_size:
+            raise ValueError('Incomplete safetensors file')
+        pairs = (('.lora_A.weight', '.lora_B.weight'), ('.lora_down.weight', '.lora_up.weight'))
+        if not any(k.endswith(first) and k[:-len(first)] + second in tensors for k in tensors for first, second in pairs):
+            raise ValueError('No supported LoRA adapter tensors found')
+    except (OSError, ValueError, KeyError, TypeError, struct.error) as e:
+        return {'path':str(path), 'ready':False, 'error':str(e)}
+    return {'path':str(path), 'ready':True, 'error':None}
+
 class Generate(BaseModel):
+    engine: Literal['qwen_image21','krea2'] = 'qwen_image21'
+    model_file: str = Field(default='', max_length=4096)
+    original_prompt: str = Field(default='', max_length=12000)
     mode: Literal['text','continue','transparent','extract','panorama','fidelity','brush','circle','mask','alpha','multi'] = 'text'
     prompt: str = Field(min_length=1, max_length=12000)
     negative: str = Field(default='', max_length=4000)
@@ -54,11 +90,19 @@ class Generate(BaseModel):
     steps: int = Field(default=30, ge=1, le=80)
     cfg: float = Field(default=4, ge=1, le=10)
     seed: int = Field(default=-1, ge=-1, le=2**32-1)
+    lora: str = Field(default='', max_length=4096)
+    lora_strength: float = Field(default=0.8, ge=0, le=2)
 
     @model_validator(mode='after')
     def validate_mode(self):
+        if self.model_file and (not Path(self.model_file).is_absolute() or Path(self.model_file).suffix.lower() != '.safetensors'):
+            raise ValueError('Select an absolute .safetensors model file path')
+        if self.engine == 'krea2' and self.mode in ('transparent','extract','alpha'):
+            raise ValueError('Krea2 produces RGB images; select Qwen Image 2.1 for RGBA operations')
         if not self.prompt.strip():
             raise ValueError('Please enter an instruction')
+        if self.lora and (not Path(self.lora).is_absolute() or Path(self.lora).suffix.lower() != '.safetensors'):
+            raise ValueError('Select an absolute .safetensors LoRA file path')
         if self.mode not in ('text', 'transparent', 'panorama') and not self.references:
             raise ValueError('This operation requires a reference image')
         if self.mode == 'multi' and len(self.references) < 2:
@@ -67,6 +111,22 @@ class Generate(BaseModel):
             raise ValueError('Select an editing region or upload a mask')
         if self.width * self.height > 2097152:
             raise ValueError('Maximum output area is 2 megapixels')
+        return self
+
+
+class ImageDescription(BaseModel):
+    asset_name: str = Field(default='', max_length=500)
+    asset_type: Literal['image','character','scene','prop','reference_sheet'] = 'image'
+    setting_description: str = Field(min_length=1, max_length=12000)
+    consistency_constraints: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode='after')
+    def validate_description(self):
+        self.setting_description = self.setting_description.strip()
+        if not self.setting_description or not any('\u4e00' <= c <= '\u9fff' for c in self.setting_description):
+            raise ValueError('请根据实际画面填写中文描述，供 Timeline 读取')
+        if any(len(value)>2000 for value in self.consistency_constraints):
+            raise ValueError('一致性约束过长')
         return self
 
 def build_prompt(req):
@@ -142,6 +202,8 @@ class Project(BaseModel):
     steps: int = Field(ge=1, le=80)
     cfg: float = Field(ge=1, le=10)
     seed: int = Field(ge=-1, le=2**32-1)
+    lora: str = Field(default='', max_length=4096)
+    lora_strength: float = Field(default=0.8, ge=0, le=2)
 
     @model_validator(mode='after')
     def check(self):
