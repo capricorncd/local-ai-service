@@ -4,6 +4,7 @@ Uses stable source keys, a single transaction and a SQLite backup. Does not star
 Manager or inference, and never changes existing jobs, audio or source metadata.
 """
 import argparse
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -69,7 +70,7 @@ def import_library(source, downloads, database, backup_dir, apply=False):
                           'external': True})
         result = {'model': 'SUNO ' + song['model'] if song['model'] else 'SUNO Library', 'files': files, 'scores': []}
         records.append((job_id, created.timestamp(), request, result, song))
-    with sqlite3.connect(str(database), timeout=30) as db:
+    with closing(sqlite3.connect(str(database), timeout=30)) as db:
         db.execute('PRAGMA query_only=ON')
         existing = {row[0] for row in db.execute('SELECT id FROM jobs')}
         active = db.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
@@ -85,8 +86,8 @@ def import_library(source, downloads, database, backup_dir, apply=False):
     backup_dir = Path(backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
     backup = backup_dir / ('jobs-before-suno-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.sqlite3')
-    with sqlite3.connect(database, timeout=30) as db:
-        with sqlite3.connect(backup) as dest:
+    with closing(sqlite3.connect(database, timeout=30)) as db:
+        with closing(sqlite3.connect(backup)) as dest:
             db.backup(dest)
         with db:
             db.execute('BEGIN IMMEDIATE')

@@ -195,6 +195,25 @@ def create_app(home: Path | None = None, token: str | None = None):
     def imported_music():
         return manager.imported_music()
 
+    @app.post('/v1/music/imports', dependencies=secured)
+    async def import_music(payload: dict):
+        # Reuse the existing importer: preserve metadata, deduplicate and back up.
+        from .suno_import_api import import_music_payload
+        async with manager.control_lock:
+            return await asyncio.to_thread(import_music_payload, manager, payload)
+
+    @app.post('/v1/music/imports/relocate', dependencies=secured)
+    async def relocate_music_imports(payload: dict):
+        from .music_relocation_api import relocate_music_files
+        async with manager.control_lock:
+            return await asyncio.to_thread(relocate_music_files, manager, payload)
+
+    @app.post('/v1/music/imports/restore', dependencies=secured)
+    async def restore_music_imports(payload: dict):
+        from .music_relocation_api import restore_imported_music
+        async with manager.control_lock:
+            return await asyncio.to_thread(restore_imported_music, manager, payload)
+
     @app.get('/v1/music/jobs/{job_id}/source', dependencies=secured)
     def music_cover_source(job_id: str):
         from .music_sources import cover_source
