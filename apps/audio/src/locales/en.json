@@ -857,5 +857,9 @@
   "删除定位点之前": "Delete before cursor",
   "删除定位点之后": "Delete after cursor",
   "删除片段": "Delete clip",
+  "初始化中": "Initializing",
+  "正在重新连接": "Reconnecting",
+  "正在启动本地服务，请稍候…": "Starting the local service, please wait…",
+  "连接耗时较长，请检查运行环境。": "Connection is taking longer than expected. Please check the runtime settings.",
   "搜索工作区、歌名或歌词": "Search workspaces, song titles or lyrics"
 }

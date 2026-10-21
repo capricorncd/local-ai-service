@@ -200,3 +200,5 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
   .music-workspace:has(>.song-details-panel){grid-template-columns:minmax(360px,.9fr) minmax(420px,1.1fr)}
   .music-page .music-workspace>.song-details-panel{position:absolute;top:0;right:0;bottom:0;width:min(360px,calc(100% - 24px));z-index:15;box-shadow:-12px 0 32px var(--ui-shadow)}
 }
+
+.connection-warning.connection-pending{background:var(--ui-accent-soft);color:var(--ui-accent-text)}
