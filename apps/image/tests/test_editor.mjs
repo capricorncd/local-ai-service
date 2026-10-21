@@ -12,6 +12,10 @@ const localUrl=url('../src/localRepair.ts'),local=await import('data:text/javasc
 const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 const layer={id:'a',name:'A',source:image,width:1001,height:751,x:20,y:30,scale:1,opacity:.6,visible:true,locked:false,reference:true};
 const p={...project.emptyProject(),layers:[layer],active:'a'};
+assert.deepEqual([p.lora,p.lora_strength],['',0.8]);
+const legacy={...p};delete legacy.lora;delete legacy.lora_strength;
+assert.deepEqual([project.parseProject(legacy).lora,project.parseProject(legacy).lora_strength],['',0.8]);
+assert.throws(()=>project.parseProject({...p,lora_strength:3}),/LoRA/);
 const native=project.fitDocumentToBackground(p);assert.deepEqual([native.width,native.height,native.layers[0].scale],[1001,751,1]);assert.doesNotThrow(()=>project.parseProject(native));assert.equal(p.width,1024);
 for(const [w,h] of [[1,20000],[20000,1],[4000,3000],[3840,2160],[1001,751]]){const size=project.inferenceSize(w,h);assert.ok(size.width>=256&&size.height>=256&&size.width<=2048&&size.height<=2048&&size.width*size.height<=2097152);assert.equal(size.width%32,0);assert.equal(size.height%32,0);}
 assert.equal(project.validCanvas(5000,5000),false);assert.throws(()=>project.parseProject({...p,width:20001}),/画布/);
@@ -23,6 +27,15 @@ assert.deepEqual(raster.selectionRect({x:90,y:80},{x:-5,y:10},100,100),{x:0,y:10
 const center={x:transformed.x+transformed.width*transformed.scale/2,y:transformed.y+transformed.height*transformed.scaleY/2};assert.ok(project.hitLayer(transformed,center.x,center.y));assert.deepEqual(raster.layerPoint(transformed,center),{x:500.5,y:375.5});
 const record={schema_version:1,generation_prompt:'exact 中文 prompt',generation_prompt_status:'exact',setting_description:'角色描述',consistency_constraints:['same hair']};
 const blob=new Blob([Buffer.from(image.split(',')[1],'base64')],{type:'image/png'}),png=await exporter.embedPngMetadata(blob,record);assert.deepEqual(JSON.parse((await exporter.readPngMetadata(new Uint8Array(await png.arrayBuffer()))).ImageAssetMetadata),record);
+const firstMetadata=await exporter.readPngMetadata(new Uint8Array(await png.arrayBuffer()));
+assert.equal(firstMetadata.Description,record.setting_description);assert.equal(firstMetadata.GenerationPrompt,record.generation_prompt);
+const updatedRecord={...record,setting_description:'更新后的实际画面描述'};
+const updatedPng=await exporter.embedPngMetadata(png,updatedRecord),updatedMetadata=await exporter.readPngMetadata(new Uint8Array(await updatedPng.arrayBuffer()));
+assert.equal(updatedMetadata.Description,updatedRecord.setting_description);
+assert.equal(updatedMetadata.GenerationPrompt,record.generation_prompt);
+assert.deepEqual(JSON.parse(updatedMetadata.ImageAssetMetadata),updatedRecord);
+const unknownPng=await exporter.embedPngMetadata(updatedPng,{...updatedRecord,generation_prompt:null,generation_prompt_status:'unavailable',generation_prompt_source:'manual edit'});
+assert.match((await exporter.readPngMetadata(new Uint8Array(await unknownPng.arrayBuffer()))).GenerationPrompt,/^\[UNAVAILABLE\]/);
 // Minimal JPEG codestream fixture: metadata insertion must never touch the source bytes.
 const jpeg=new Blob([new Uint8Array([255,216,255,218,0,2,5,6,255,217])]),out=new Uint8Array(await (await exporter.embedJpegMetadata(jpeg,record)).arrayBuffer());assert.ok(new TextDecoder().decode(out).includes('exact 中文 prompt'));assert.deepEqual([...out.slice(-8)],[255,218,0,2,5,6,255,217]);
 await assert.rejects(()=>exporter.embedJpegMetadata(jpeg,{notes:'x'.repeat(70000)}),/PNG/);

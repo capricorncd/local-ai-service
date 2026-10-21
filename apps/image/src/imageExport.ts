@@ -28,8 +28,17 @@ export async function readPngMetadata(data:Uint8Array){
 }
 export async function embedPngMetadata(blob:Blob,record:unknown){
   const original=new Uint8Array(await blob.arrayBuffer()),parts=pngChunks(original),json=JSON.stringify(record);
-  const result=concat(original.slice(0,8),...parts.flatMap(p=>p.type==='IEND'?[chunk('ImageAssetMetadata',json),p.raw]:[p.raw]));
+  const fields:Record<string,string>={ImageAssetMetadata:json};
+  const values=record as Record<string,unknown>;
+  if(typeof values.setting_description==='string'&&values.setting_description.trim())fields.Description=values.setting_description;
+  if(typeof values.generation_prompt==='string'&&values.generation_prompt.trim())fields.GenerationPrompt=values.generation_prompt;
+  else if(values.generation_prompt_status==='unavailable')fields.GenerationPrompt='[UNAVAILABLE] '+String(values.generation_prompt_source||'Original prompt unavailable');
+  const result=concat(original.slice(0,8),...parts.flatMap(p=>{
+    if(['iTXt','tEXt','zTXt'].includes(p.type)){const zero=p.body.indexOf(0),key=decoder.decode(p.body.slice(0,zero));if(key in fields)return [];}
+    return p.type==='IEND'?[...Object.entries(fields).map(([key,value])=>chunk(key,value)),p.raw]:[p.raw];
+  }));
   const verify=await readPngMetadata(result);if(verify.ImageAssetMetadata!==json)throw Error('图片元数据验证失败');
+  for(const [key,value] of Object.entries(fields))if(verify[key]!==value)throw Error('图片描述或提示词回读验证失败');
   const oldPixels=concat(...parts.filter(p=>p.type==='IDAT').map(p=>p.raw)),newPixels=concat(...pngChunks(result).filter(p=>p.type==='IDAT').map(p=>p.raw));
   if(oldPixels.length!==newPixels.length||oldPixels.some((v,i)=>v!==newPixels[i]))throw Error('元数据写入改变了像素数据');
   return new Blob([result],{type:'image/png'});
@@ -45,17 +54,18 @@ export async function embedJpegMetadata(blob:Blob,record:unknown){
   if(result.slice(6+body.length).some((v,i)=>v!==original[i+2]))throw Error('JPEG 元数据验证失败');
   return new Blob([result],{type:'image/jpeg'});
 }
-async function provenance(p:Project){
+async function provenance(p:Project,description:string){
   const history=[];
   for(const l of p.layers){if(l.text)continue;const source=l.originalSource??l.source,data=Uint8Array.from(atob(source.split(',')[1]),c=>c.charCodeAt(0));let metadata:Record<string,string>={};
     if(source.startsWith('data:image/png;'))metadata=await readPngMetadata(data);
     else if(source.startsWith('data:image/jpeg;')){const raw=decoder.decode(data),match=raw.match(/<rdf:li xml:lang="x-default">([\s\S]*?)<\/rdf:li>/);if(match)metadata.XMPDescription=match[1].replaceAll('&quot;','"').replaceAll('&gt;','>').replaceAll('&lt;','<').replaceAll('&amp;','&');}
     history.push({filename:l.name,role:'source layer',metadata,original_prompt_status:metadata.ImageAssetMetadata||metadata.GenerationPrompt||metadata.XMPDescription?'recorded_in_source':'unavailable'});
   }
-  return {schema_version:1,asset_name:p.name,asset_type:'image',generation_prompt:null,generation_prompt_status:'unavailable',generation_prompt_source:'Manual layer composition; pending editor text is not a submitted generation prompt',generation_mode:'unknown',reference_images:p.layers.map(l=>({filename:l.name,role:l.text?'text layer':'source layer'})),generation_history:history,notes:'Source images, their native metadata, editable text and transforms are retained in the .laimage project. This export is a rendered composition.'};
+  return {schema_version:1,asset_name:p.name,asset_type:'image',setting_description:description.trim(),description_source:'用户根据画布导出预览确认的画面描述',consistency_constraints:[],generation_prompt:null,generation_prompt_status:'unavailable',generation_prompt_source:'Manual layer composition; pending editor text is not a submitted generation prompt',generation_mode:'unknown',reference_images:p.layers.map(l=>({filename:l.name,role:l.text?'text layer':'source layer'})),generation_history:history,notes:'Source images, their native metadata, editable text and transforms are retained in the .laimage project. This export is a rendered composition.'};
 }
-export async function exportImage(p:Project,format:'png'|'jpeg',quality:number,background:string){
-  const rendered=await renderLayers(p,p.layers),record=await provenance(p);
+export async function exportImage(p:Project,format:'png'|'jpeg',quality:number,background:string,description:string){
+  if(!/[\u4e00-\u9fff]/.test(description.trim()))throw Error('请根据实际画面填写中文描述');
+  const rendered=await renderLayers(p,p.layers),record=await provenance(p,description);
   if(format==='png')return embedPngMetadata(await canvasBlob(rendered),record);
   const ctx=rendered.getContext('2d')!;ctx.save();ctx.globalCompositeOperation='destination-over';ctx.fillStyle=background;ctx.fillRect(0,0,p.width,p.height);ctx.restore();
   const blob=await new Promise<Blob>((resolve,reject)=>rendered.toBlob(b=>b?resolve(b):reject(Error('JPG 导出失败')),'image/jpeg',quality));

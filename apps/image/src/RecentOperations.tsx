@@ -7,6 +7,7 @@ import {isTauri} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {Button} from '../../../packages/ui/src/index';
 import {api} from './api';
+import {modelPreferences} from './modelPreferences';
 import {loadImage,modes,parseProject,type Project} from './project';
 import {readDraft,saveDraft,saveLocalSnapshot,localSnapshots} from './draft';
 
@@ -58,7 +59,7 @@ export function RecentOperations({project,connected,restore,notify,menuItem=fals
       event.preventDefault();
       if(closed.current)return;
       closed.current=true;
-      try {await save(current.current);await getCurrentWindow().destroy();}
+      try {await modelPreferences.flush();await save(current.current);await getCurrentWindow().destroy();}
       catch(e){closed.current=false;notify(e);if(await confirmAction('最近记录保存失败。是否仍然关闭？未保存内容可先导出工程。'))await getCurrentWindow().destroy();}
     }).then(fn=>{if(unmounted)fn();else dispose=fn;});
     return()=>{unmounted=true;dispose?.();};

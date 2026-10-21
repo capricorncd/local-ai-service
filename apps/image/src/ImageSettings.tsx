@@ -6,7 +6,8 @@ import {ModelConfiguration,type Result} from './ModelConfiguration';
 
 const tabs=[['models','模型文件'],['runtime','运行环境'],['appearance','外观设置'],['connection','服务连接']] as const;
 export function ImageSettings({config,onSaved,token,setToken,onConnect,notify}:{config:Result|null;onSaved:(value:Result)=>void;token:string;setToken:(value:string)=>void;onConnect:()=>void;notify:(value:unknown)=>void}){
-  const [active,setActive]=useState<string>('models');
+  const [active,setActiveState]=useState<string>(()=>{const saved=localStorage.getItem('image-settings-tab');return tabs.some(([id])=>id===saved)?saved!:'models';});
+  const setActive=(next:string)=>{localStorage.setItem('image-settings-tab',next);setActiveState(next);};
   return <div className="image-settings">
     <div className="image-settings-tabs" role="tablist" aria-label="设置分类">
       {tabs.map(([id,label],index)=><button key={id} type="button" role="tab" id={'image-tab-'+id} aria-controls={'image-panel-'+id} aria-selected={active===id} tabIndex={active===id?0:-1} onClick={()=>setActive(id)} onKeyDown={event=>{

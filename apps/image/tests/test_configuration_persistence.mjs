@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import ts from 'typescript';
+const source=readFileSync(new URL('../src/configurationPersistence.ts',import.meta.url),'utf8');
+const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {createConfigurationPersistence,createReadyConfigurationLoader,pendingConfigKey}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const memory=new Map(),storage={getItem:key=>memory.get(key)??null,setItem:(key,value)=>memory.set(key,value),removeItem:key=>memory.delete(key)};
+const selected={model:'D:/models/qwen.safetensors',krea2_model_dir:'D:/models/Krea2',krea2_lora_dir:'D:/loras/Krea2'};
+let disk={...selected},fail=false,requests=0;
+const request=async(method,config)=>{requests++;if(fail)throw Error('service not ready');if(method==='PUT')disk={...config};return {config:{...disk},models:[],catalog:{krea2:[]}};};
+let preferences=createConfigurationPersistence(storage,request);
+preferences.stage({...selected,token:'must not be persisted'});
+assert.equal(preferences.pending().token,undefined);
+fail=true;await assert.rejects(()=>preferences.flush(),/not ready/);
+assert.deepEqual(preferences.pending(),selected);
+// Recreate the persistence layer as after quitting: the unfinished directory edits survive.
+preferences=createConfigurationPersistence(storage,request);fail=false;
+await preferences.load();assert.deepEqual(disk,selected);assert.equal(preferences.pending(),null);
+assert.deepEqual(createConfigurationPersistence(storage,request).cached().config,selected);
+// A late response to an older save must not erase newer selections.
+let resolveSave;
+const racing=createConfigurationPersistence(storage,()=>new Promise(resolve=>{resolveSave=resolve;}));
+const older=racing.save(selected);
+const newer={...selected,krea2_lora_dir:'D:/loras/new'};racing.stage(newer);
+await Promise.resolve();await Promise.resolve();
+resolveSave({config:selected,models:[]});await older;
+assert.deepEqual(racing.pending(),newer);
+await preferences.flush();assert.equal(disk.krea2_lora_dir,'D:/loras/new');assert.equal(storage.getItem(pendingConfigKey),null);
+// The first API request can fail during startup; success must be retried and then cached.
+let loads=0;
+const loader=createReadyConfigurationLoader(async()=>{if(++loads===1)throw Error('warming up');return {config:disk};});
+await assert.rejects(()=>loader.loadIfNeeded(),/warming up/);
+assert.deepEqual((await loader.loadIfNeeded()).config,disk);
+assert.equal(await loader.loadIfNeeded(),null);assert.equal(loads,2);
+loader.reset();await loader.loadIfNeeded();assert.equal(loads,3);
+const fullStorage={getItem:()=>null,setItem:()=>{throw Error('quota exceeded');},removeItem:()=>{}};
+const uncached=createConfigurationPersistence(fullStorage,request);
+assert.deepEqual((await uncached.load()).config,disk);
+await uncached.save(selected);assert.deepEqual(disk,selected);
+let firstStarted,secondStarted,finishFirst,finishSecond;
+const firstReady=new Promise(resolve=>{firstStarted=resolve;}),secondReady=new Promise(resolve=>{secondStarted=resolve;});
+let inFlightRequests=0;
+const ordered=createConfigurationPersistence(storage,(_method,config)=>new Promise(resolve=>{inFlightRequests++;if(inFlightRequests===1){finishFirst=()=>resolve({config,models:[]});firstStarted();}else{finishSecond=()=>resolve({config,models:[]});secondStarted();}}));
+const firstSave=ordered.save(selected),secondSave=ordered.save(newer);
+await firstReady;assert.equal(inFlightRequests,1);
+finishFirst();await firstSave;await secondReady;finishSecond();await secondSave;
+assert.deepEqual(ordered.cached().config,newer);assert.equal(ordered.pending(),null);
+console.log('Configuration persistence passed: restart recovery, close flush, startup retry, reconnect, cache, newer edit protection.');
