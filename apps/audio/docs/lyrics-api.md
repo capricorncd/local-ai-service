@@ -93,3 +93,16 @@ for file in job['result']['files']:
 `PUT /v1/lyrics/jobs/{job_id}/timing`（Bearer 认证）接收 Karaoke 数据中的 `lines[].words[]` 时间编辑，返回更新后的完整任务。只更新已完成歌词任务的时间；文本、音频路径及模型元数据保留服务端原值。字词时间为整数毫秒，必须在音频时长内、开始早于结束且顺序无重叠；未知时间的 start_ms/end_ms 同时为 null。行时间及 review_count 由字词重新计算，结果增加 `manually_edited: true`，同时更新 JSON/LRC/SRT/ASS 文件。校正不会再次运行识别模型。
 
 歌词对齐界面提供逐行起止时间、当前播放位置打点及字词微调。时间统一显示为 `mm:ss.xxx`。调整行时间按比例缩放已有字词；缺少字词时间时按文本长度分配估计时间并保留待校正标记。音乐任务返回 `lyrics_indices` 标识已有字幕的音轨，列表在歌谱后提供“歌词”入口；主播放器播放时在顶部显示同步 Karaoke。
+
+## 歌曲歌词翻译
+
+歌曲详情的歌词区默认显示“原文” Tab；添加翻译后显示对应语言 Tab。支持多种语言，每首歌的每种语言只保存一份，重复添加返回 409。支持添加、编辑、删除和复制当前 Tab。翻译单独保存在 music_lyric_translations 表，不修改生成请求的原歌词或 Karaoke 时间轴；仅有 SUNO 歌曲信息、没有本地音频时也可管理翻译。
+
+以下接口均使用 Bearer API Key，index 为批次内歌曲索引，不同歌曲的翻译独立：
+
+- GET /v1/music/jobs/{job_id}/songs/{index}/lyric-translations：返回 {"translations":[{"language":"zh-cn","lyrics":"中文译文","created":0,"updated":0}]}；没有翻译时数组为空。
+- POST /v1/music/jobs/{job_id}/songs/{index}/lyric-translations：添加翻译，请求 {"language":"zh-CN","lyrics":"中文译文"}，成功返回 201 和新记录。
+- PUT /v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}：更新现有翻译，请求 {"lyrics":"修订后的译文"}。
+- DELETE /v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}：删除指定语言的翻译。
+
+语言代码统一为小写连字符形式（例如 ZH_CN 保存为 zh-cn）。译文必填，最多 20000 字符，保留换行与段落标记。不存在、未完成或已删除的歌曲返回 404。

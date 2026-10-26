@@ -86,6 +86,7 @@ class Manager:
             db.execute('CREATE TABLE IF NOT EXISTS music_workspaces (name TEXT PRIMARY KEY, created REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS music_playbacks (job_id TEXT, song_index INTEGER, played_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_annotations (job_id TEXT, song_index INTEGER, rating INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job_id,song_index))')
+            db.execute('CREATE TABLE IF NOT EXISTS music_lyric_translations (job_id TEXT NOT NULL, song_index INTEGER NOT NULL, language TEXT NOT NULL COLLATE NOCASE, lyrics TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(job_id,song_index,language))')
             db.execute("INSERT OR IGNORE INTO music_workspaces SELECT DISTINCT group_name, ? FROM music_metadata WHERE group_name != ''", (time.time(),))
             db.execute("UPDATE jobs SET status='failed', error='程序退出，任务已中断；请重新提交' WHERE status IN ('queued','running')")
 

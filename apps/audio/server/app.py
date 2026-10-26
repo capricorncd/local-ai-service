@@ -690,6 +690,8 @@ def create_app(home: Path | None = None, token: str | None = None):
 
     from .audio_editor import register_audio_editor
     register_audio_editor(app, manager, secured)
+    from .music_lyric_translations import register_lyric_translations
+    register_lyric_translations(app, manager, secured)
     from .music_story import register_music_story
     register_music_story(app, manager, secured, song_lyrics_source, latest_song_lyrics)
     return app
