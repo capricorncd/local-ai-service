@@ -30,6 +30,13 @@ let deletions = 0;
 let submitted;
 let stopped = 0;
 const cancelledIds = [];
+const editorAudio=Buffer.alloc(44+20*8000*2);
+editorAudio.write('RIFF',0);editorAudio.writeUInt32LE(editorAudio.length-8,4);editorAudio.write('WAVEfmt ',8);
+editorAudio.writeUInt32LE(16,16);editorAudio.writeUInt16LE(1,20);editorAudio.writeUInt16LE(1,22);
+editorAudio.writeUInt32LE(8000,24);editorAudio.writeUInt32LE(16000,28);editorAudio.writeUInt16LE(2,32);editorAudio.writeUInt16LE(16,34);
+editorAudio.write('data',36);editorAudio.writeUInt32LE(editorAudio.length-44,40);
+for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*Math.PI*440*i/8000)),44+i*2);
+
 (async()=>{
   const browser = await chromium.launch();
   try {
@@ -65,6 +72,12 @@ const cancelledIds = [];
           body={language:payload.language||language.slice(1),lyrics:payload.lyrics,created:1,updated:2};
           lyricTranslations.set(base,[...rows.filter(row=>row.language!==body.language),body]);
         }
+      }
+      else if (url.pathname==='/v1/music/jobs/'+batchId+'/songs/1/audio-edit') body={duration:20,revision:'zoom-fixture'};
+      else if (url.pathname==='/v1/playback') body={url:'/v1/playback/audio-fixture.wav'};
+      else if (url.pathname==='/v1/playback/audio-fixture.wav') {
+        await route.fulfill({status:200,contentType:'audio/wav',body:editorAudio,headers:{'Access-Control-Allow-Origin':'*'}});
+        return;
       }
       else if (url.pathname==='/v1/status') body = {services,current_job:null,queued:0};
       else if (url.pathname==='/v1/config') body = Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
@@ -113,6 +126,40 @@ const cancelledIds = [];
     assert.equal((await timing.innerText()).includes('歌曲时长'),false);
     assert.equal(await timing.locator('.song-duration-meta strong').innerText(),'01:02.000');
     assert.ok(await timing.locator('.song-duration-meta strong').evaluate(node=>Number(getComputedStyle(node).fontWeight)>=700));
+    await page.locator('.music-song').filter({hasText:'Song_2'}).getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'编辑音频',exact:true}).click();
+    const audioEditor=page.getByRole('dialog',{name:'编辑音频 · Song_2',exact:true});
+    const zoomSlider=audioEditor.locator('.audio-editor-tools label').filter({hasText:'波形缩放'}).locator('input[type=range]');
+    await zoomSlider.waitFor();
+    assert.equal(await zoomSlider.getAttribute('max'),'100');
+    await zoomSlider.focus();await zoomSlider.press('End');
+    await page.waitForFunction(()=>document.querySelector('.audio-editor-tools input[type=range]')?.value==='100');
+    const wave=audioEditor.locator('.audio-wave-scroll'),waveCanvas=wave.locator('canvas');
+    const dimensions=await wave.evaluate(node=>({view:node.clientWidth,full:node.scrollWidth,bitmap:node.querySelector('canvas').width}));
+    assert.ok(Math.abs(dimensions.full/dimensions.view-100)<.02,JSON.stringify(dimensions));
+    assert.equal(dimensions.bitmap,dimensions.view);
+    await wave.evaluate(node=>{node.scrollLeft=(node.scrollWidth-node.clientWidth)/2;});
+    await page.waitForFunction(()=>{const node=document.querySelector('.audio-wave-scroll');return node.scrollLeft>node.clientWidth;});
+    const bounds=await waveCanvas.boundingBox(),viewBounds=await wave.boundingBox();
+    assert.ok(Math.abs(bounds.x-viewBounds.x)<1,JSON.stringify({bounds,viewBounds}));
+    await waveCanvas.click({position:{x:Math.floor(bounds.width/2),y:100}});
+    const cursor=audioEditor.getByRole('spinbutton',{name:'定位',exact:true});
+    assert.ok(Math.abs(Number(await cursor.inputValue())-10)<.02);
+    const zoomPoint=async()=>wave.evaluate(node=>{
+      const z=Number(document.querySelector('.audio-editor-tools input[type=range]').value);
+      return (node.scrollLeft+node.clientWidth/2-20)/(node.clientWidth*z-40)*20;
+    });
+    const beforeWheel=await zoomPoint();
+    await wave.dispatchEvent('wheel',{deltaY:200,ctrlKey:true,clientX:viewBounds.x+viewBounds.width/2,clientY:viewBounds.y+100});
+    await page.waitForFunction(()=>Number(document.querySelector('.audio-editor-tools input[type=range]').value)<100);
+    assert.ok(Math.abs((await zoomPoint())-beforeWheel)<.02);
+    await wave.dispatchEvent('wheel',{deltaY:-200,ctrlKey:true,clientX:viewBounds.x+viewBounds.width/2,clientY:viewBounds.y+100});
+    await wave.dispatchEvent('wheel',{deltaY:-200,ctrlKey:true,clientX:viewBounds.x+viewBounds.width/2,clientY:viewBounds.y+100});
+    await page.waitForFunction(()=>document.querySelector('.audio-editor-tools input[type=range]')?.value==='100');
+    await wave.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+    await waveCanvas.click({position:{x:Math.floor(bounds.width/2),y:100}});
+    assert.ok(Number(await cursor.inputValue())>19.8);
+    await audioEditor.getByRole('button',{name:'取消',exact:true}).click();
     await page.locator('.music-song').filter({hasText:'Song_2'}).click({position:{x:8,y:8}});
     const panel = page.locator('.song-details-panel');
     await panel.waitFor();
@@ -349,6 +396,6 @@ const cancelledIds = [];
     assert.match(await translationApi.innerText(),/PUT/);
     assert.match(await translationApi.locator('pre').innerText(),/"language": "zh-CN"/);
     assert.deepEqual(errors,[]);
-    console.log('Built UI verified: lyric translation tabs, add/edit/delete/retry, keyboard switching, per-song isolation, responsive details, copying, generation, deletion, all 205 SUNO imports, metadata-only songs, original prompt/lyrics/date/model/duration.');
+    console.log('Built UI verified: actual 100x waveform zoom, pointer mapping and Ctrl-wheel anchoring, lyric translation tabs, add/edit/delete/retry, keyboard switching, per-song isolation, responsive details, copying, generation, deletion, all 205 SUNO imports, metadata-only songs, original prompt/lyrics/date/model/duration.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

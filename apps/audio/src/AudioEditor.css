@@ -3,3 +3,5 @@
 .audio-editor-tools .audio-wave-detail input{width:auto;margin:0}.audio-wave-scroll{overscroll-behavior-x:contain}
 
 .audio-clip{display:flex;align-items:stretch;gap:2px}.audio-clip .button[aria-pressed=true]{background:#dcefe9;border-color:#217c68;color:#155c4d;box-shadow:inset 0 0 0 1px #217c68}.audio-clip-delete{color:#b83939}.audio-editor-tools kbd{font-size:10px;opacity:.7}.audio-wave-scroll canvas:focus{outline:none}
+
+.audio-wave-track{position:relative;min-width:100%}.audio-wave-scroll .audio-wave-track canvas{position:sticky;left:0}
