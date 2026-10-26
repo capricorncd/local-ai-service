@@ -70,11 +70,11 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
         <div className="song-details-section-heading">
             <h3>{t('歌词')}</h3>
             <div className="song-lyrics-actions">
-                <button type="button" className="button light" disabled={loading || !!error} onClick={() => setAction({kind: 'add'})}><Plus size={14}/>{t('添加翻译')}</button>
-                <button type="button" className="button light" disabled={loading || !!error || !translations.length} onClick={() => {
+                <button type="button" className="icon-button" title={t('添加翻译')} aria-label={t('添加翻译')} disabled={loading || !!error} onClick={() => setAction({kind: 'add'})}><Plus size={16}/></button>
+                <button type="button" className="icon-button" title={t('修改翻译')} aria-label={t('修改翻译')} disabled={loading || !!error || !translations.length} onClick={() => {
                     const translation = selected || translations[0];
                     setActive(translation.language); setNotice(''); setAction({kind: 'edit', translation});
-                }}><Pencil size={14}/>{t('修改翻译')}</button>
+                }}><Pencil size={16}/></button>
                 {selected && <>
                     <button type="button" className="icon-button" title={t('删除翻译')} aria-label={t('删除翻译')} onClick={() => setAction({kind: 'delete', translation: selected})}><Trash2 size={16}/></button>
                 </>}
