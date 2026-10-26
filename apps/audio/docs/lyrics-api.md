@@ -106,3 +106,17 @@ for file in job['result']['files']:
 - DELETE /v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}：删除指定语言的翻译。
 
 语言代码统一为小写连字符形式（例如 ZH_CN 保存为 zh-cn）。译文必填，最多 20000 字符，保留换行与段落标记。不存在、未完成或已删除的歌曲返回 404。
+
+### 添加、修改入口与调用示例
+
+- 歌曲详情 → 歌词：点击“添加翻译”；已有翻译时可直接点击“修改翻译”，也可切换到目标语言 Tab 后修改。
+- 歌曲卡片 → 更多操作 → “添加歌词翻译”或“修改歌词翻译”，直接打开对应表单。没有译文时，修改入口会提示先添加。
+- APP 的 API 页面新增“歌词翻译 API”区域，列出查询、添加、修改、删除接口及请求体。交互文档 /docs 按 Music lyric translations 分组提供相同接口及响应结构。
+
+添加译文：POST /v1/music/jobs/{job_id}/songs/{index}/lyric-translations
+请求体：{"language":"zh-CN","lyrics":"第一行译文\\n第二行译文"}
+
+修改译文：PUT /v1/music/jobs/{job_id}/songs/{index}/lyric-translations/zh-cn
+请求体：{"lyrics":"修订后的译文"}
+
+两种请求均使用 Authorization: Bearer <API_KEY> 与 Content-Type: application/json。添加返回 201，修改返回 200，响应包含 language、lyrics、created、updated。修改语言不存在时返回 404，不会自动新增或覆盖其他语言。

@@ -192,6 +192,19 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 .song-details-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 .song-details-text{margin:0;font-size:13px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
 .song-details-lyrics{line-height:2}
+.song-lyrics-section>.song-details-section-heading{flex-wrap:wrap;gap:8px}
+.song-lyrics-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
+.song-lyrics-actions>.button{padding:5px 9px;min-height:30px;font-size:12px;gap:4px}
+.song-lyrics-tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--ui-border);margin-bottom:12px}
+.song-lyrics-tabs>[role=tab]{flex-shrink:0;padding:8px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--ui-muted);font-size:12px}
+.song-lyrics-tabs>[aria-selected=true]{border-bottom-color:var(--ui-accent);color:var(--ui-accent-text);font-weight:600}
+.song-lyrics-tabs>[role=tab]:hover{background:var(--ui-raised)}
+.song-lyrics-error{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.song-lyrics-error>.song-error{flex:1;min-width:0;overflow-wrap:anywhere}
+.song-translation-form{display:grid;gap:14px}
+.song-translation-form>label{margin:0}
+.song-translation-form textarea{line-height:1.8;resize:vertical;min-height:200px}
+
 .song-details-parameters{margin:12px 0 0;font-size:12px}
 .song-details-parameters>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--ui-border)}
 .song-details-parameters dt{color:var(--ui-muted);overflow-wrap:anywhere}

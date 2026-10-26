@@ -1,6 +1,5 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const http = require('node:http');
 const assert = require('node:assert/strict');
 const {chromium} = require('C:/Users/capri/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
@@ -15,6 +14,9 @@ const batch = {id:batchId,service:'music',status:'succeeded',created:1,error:nul
 const older = {...batch,id:'c'.repeat(32),created:0,request:{...batch.request,count:1,variation_action:'cover',source_job_id:batchId,source_audio_index:1},
   result:{model:'YuE2',files:[{...batch.result.files[0],title:'Song_0',url:`/v1/jobs/${'c'.repeat(32)}/files/0`}]}};
 let jobs = [batch,older];
+const lyricTranslations = new Map();
+let rejectNextTranslationSave = false;
+
 const imports = Array.from({length:205},(_,index)=>({
   id:`suno-${index}`,service:'music',status:'succeeded',created:1750000000+index,error:null,
   request:{import_source:'suno-library',title:`Imported ${index}`,style:'Original SUNO prompt',lyrics:'[Verse]\n原始歌词',description_prompt:'Original SUNO description',source_group:'SUNO 测试',source_duration:189.72,count:1},
@@ -28,15 +30,7 @@ let deletions = 0;
 let submitted;
 let stopped = 0;
 const cancelledIds = [];
-const server = http.createServer((request,response)=>{
-  const relative = decodeURIComponent(new URL(request.url,'http://localhost').pathname);
-  const target = path.resolve(dist, '.' + (relative==='/'?'/index.html':relative));
-  if (!target.startsWith(dist+path.sep) || !fs.existsSync(target)) {response.writeHead(404).end(); return;}
-  const mime = {'.html':'text/html','.js':'application/javascript','.css':'text/css'}[path.extname(target)] || 'application/octet-stream';
-  response.writeHead(200,{'Content-Type':mime}); fs.createReadStream(target).pipe(response);
-});
 (async()=>{
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({viewport:{width:1780,height:1000},permissions:['clipboard-read','clipboard-write']});
@@ -54,6 +48,24 @@ const server = http.createServer((request,response)=>{
       const services = Object.fromEntries(['music','tts','vc','sfx','denoise','separation','auk','lyrics','library'].map(name=>[name,{status:'ready',message:'',busy:false,pending_restart:false}]));
       let body;
       if (request.method()==='OPTIONS') body = {};
+      else if (url.pathname.includes('/lyric-translations')) {
+        const [base,language] = url.pathname.split('/lyric-translations');
+        const rows = lyricTranslations.get(base) || [];
+        if (request.method()==='GET') body = {translations:rows};
+        else if (request.method()==='DELETE') {
+          lyricTranslations.set(base,rows.filter(row=>row.language!==language.slice(1)));
+          body = {deleted:true,language:language.slice(1)};
+        } else {
+          if(rejectNextTranslationSave){
+            rejectNextTranslationSave=false;
+            await route.fulfill({status:500,json:{detail:'翻译保存失败，请重试'},headers:{'Access-Control-Allow-Origin':'*'}});
+            return;
+          }
+          const payload=request.postDataJSON();
+          body={language:payload.language||language.slice(1),lyrics:payload.lyrics,created:1,updated:2};
+          lyricTranslations.set(base,[...rows.filter(row=>row.language!==body.language),body]);
+        }
+      }
       else if (url.pathname==='/v1/status') body = {services,current_job:null,queued:0};
       else if (url.pathname==='/v1/config') body = Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
       else if (url.pathname==='/v1/jobs') body = jobs;
@@ -83,7 +95,16 @@ const server = http.createServer((request,response)=>{
       } else throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
       await route.fulfill({status:200,json:body,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'}});
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    // Fulfill the built app in memory so UI checks need no localhost server.
+    const origin='http://127.0.0.1:1420';
+    await context.route(origin+'/**',async route=>{
+      const relative=decodeURIComponent(new URL(route.request().url()).pathname);
+      const target=path.resolve(dist,'.'+(relative==='/'?'/index.html':relative));
+      if(!target.startsWith(dist+path.sep)||!fs.existsSync(target)){await route.fulfill({status:404,body:''});return;}
+      const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css'}[path.extname(target)]||'application/octet-stream';
+      await route.fulfill({status:200,contentType:mime,body:fs.readFileSync(target)});
+    });
+    await page.goto(origin);
     await page.locator('.music-song').nth(2).waitFor();
     assert.deepEqual(await page.locator('.music-song .song-title>strong').allTextContents(),['Song_1','Song_2','Song_0']);
     assert.equal(await page.locator('.music-song').filter({hasText:'Song_0'}).locator('.song-title-tag').innerText(),'Cover');
@@ -103,6 +124,61 @@ const server = http.createServer((request,response)=>{
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),style);
     await panel.getByRole('button',{name:'复制歌词',exact:true}).click();
     assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n'),lyrics);
+    await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
+    const translationCard=page.locator('.music-song').filter({hasText:'Song_2'});
+    await translationCard.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'添加歌词翻译',exact:true}).click();
+    const shortcutAdd=page.getByRole('dialog',{name:'添加翻译',exact:true});
+    await shortcutAdd.waitFor();
+    assert.equal(await panel.locator('.song-details-title').innerText(),'Song_2');
+    await shortcutAdd.getByRole('button',{name:'取消',exact:true}).click();
+    // Translation workflows use the actual built UI and persistent per-track fixtures.
+    const lyricSection=panel.getByRole('region',{name:'歌词',exact:true});
+    await lyricSection.getByRole('button',{name:'添加翻译',exact:true}).waitFor();
+    assert.equal(await lyricSection.getByRole('tab').count(),1);
+    assert.equal(await lyricSection.getByRole('button',{name:'修改翻译',exact:true}).isDisabled(),true);
+    assert.equal(await lyricSection.getByRole('tab',{name:'原文',exact:true}).getAttribute('aria-selected'),'true');
+    await lyricSection.getByRole('button',{name:'添加翻译',exact:true}).click();
+    const addTranslation=page.getByRole('dialog',{name:'添加翻译',exact:true});
+    assert.equal(await addTranslation.getByRole('button',{name:'保存',exact:true}).isDisabled(),true);
+    const translatedLyrics='[Verse]\n中文翻译第一行\n\n[Chorus]\n中文翻译副歌';
+    await addTranslation.getByRole('textbox',{name:'翻译歌词',exact:true}).fill(translatedLyrics);
+    await addTranslation.getByRole('button',{name:'保存',exact:true}).click();
+    await addTranslation.waitFor({state:'detached'});
+    assert.equal(await lyricSection.getByRole('tab').count(),2);
+    assert.equal(await lyricSection.locator('[role="tab"][aria-selected="true"]').innerText(),'简体中文');
+    assert.equal(await lyricSection.getByRole('tabpanel').innerText(),translatedLyrics);
+    await lyricSection.getByRole('button',{name:'复制歌词',exact:true}).click();
+    assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replace(/\r\n/g,'\n'),translatedLyrics);
+    await lyricSection.getByRole('tab',{name:'原文',exact:true}).click();
+    assert.equal(await lyricSection.getByRole('tabpanel').innerText(),lyrics);
+    await lyricSection.getByRole('tab',{name:'原文',exact:true}).press('ArrowRight');
+    assert.equal(await lyricSection.getByRole('tabpanel').innerText(),translatedLyrics);
+    await translationCard.getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'修改歌词翻译',exact:true}).click();
+    const editTranslation=page.getByRole('dialog',{name:'编辑翻译',exact:true});
+    assert.equal(await editTranslation.getByRole('combobox',{name:'翻译语言',exact:true}).isDisabled(),true);
+    await editTranslation.getByRole('textbox').press('Escape');
+    await editTranslation.waitFor({state:'detached'});
+    assert.equal(await panel.isVisible(),true);
+    await lyricSection.getByRole('button',{name:'修改翻译',exact:true}).click();
+    await editTranslation.getByRole('textbox').fill('修订后的中文翻译');
+    rejectNextTranslationSave=true;
+    await editTranslation.getByRole('button',{name:'保存',exact:true}).click();
+    await editTranslation.getByRole('alert').waitFor();
+    assert.equal(await editTranslation.getByRole('textbox').inputValue(),'修订后的中文翻译');
+    await editTranslation.getByRole('button',{name:'保存',exact:true}).click();
+    await editTranslation.waitFor({state:'detached'});
+    assert.equal(await lyricSection.getByRole('tabpanel').innerText(),'修订后的中文翻译');
+    await lyricSection.getByRole('button',{name:'添加翻译',exact:true}).click();
+    await addTranslation.getByRole('combobox',{name:'翻译语言',exact:true}).click();
+    assert.equal(await addTranslation.getByRole('option',{name:'简体中文',exact:true}).getAttribute('aria-disabled'),'true');
+    await addTranslation.getByRole('option',{name:'日语',exact:true}).click();
+    await addTranslation.getByRole('textbox',{name:'翻译歌词',exact:true}).fill('日本語の歌詞');
+    await addTranslation.getByRole('button',{name:'保存',exact:true}).click();
+    await addTranslation.waitFor({state:'detached'});
+    assert.equal(await lyricSection.getByRole('tab').count(),3);
+    assert.equal(await lyricSection.getByRole('tabpanel').innerText(),'日本語の歌詞');
     for (const width of [1060,1380,1780]) {
       await page.setViewportSize({width,height:1000});
       const bounds = await panel.boundingBox();
@@ -115,6 +191,34 @@ const server = http.createServer((request,response)=>{
       assert.equal(await page.locator('.music-creation-tabs').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
       if(width===1780){const list=await page.locator('.music-song-panel').boundingBox();assert.ok(bounds.x>=list.x+list.width-1);}
     }
+    await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
+    await page.locator('.music-song').filter({hasText:'Song_1'}).click({position:{x:8,y:8}});
+    await panel.getByRole('button',{name:'添加翻译',exact:true}).waitFor();
+    assert.equal(await panel.getByRole('tab').count(),1); // Same batch, different song.
+    await page.locator('.music-song').filter({hasText:'Song_1'}).getByRole('button',{name:'更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'修改歌词翻译',exact:true}).click();
+    await panel.getByText('尚未添加翻译，请先添加。',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('dialog').count(),0);
+
+    await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
+    await page.locator('.music-song').filter({hasText:'Song_2'}).click({position:{x:8,y:8}});
+    await panel.getByRole('tab',{name:'日语',exact:true}).waitFor();
+    assert.equal(await panel.getByRole('tab',{name:'原文',exact:true}).getAttribute('aria-selected'),'true');
+    await panel.getByRole('tab',{name:'简体中文',exact:true}).click();
+    assert.equal(await lyricSection.getByRole('tabpanel').innerText(),'修订后的中文翻译');
+    for(const language of ['日语','简体中文']){
+      await panel.getByRole('tab',{name:language,exact:true}).click();
+      await panel.getByRole('button',{name:'删除翻译',exact:true}).click();
+      const dialog=page.getByRole('dialog',{name:'删除翻译',exact:true});
+      await dialog.getByRole('button',{name:'取消',exact:true}).click();
+      assert.equal(await panel.getByRole('tab',{name:language,exact:true}).count(),1);
+      await panel.getByRole('button',{name:'删除翻译',exact:true}).click();
+      await dialog.getByRole('button',{name:'确认删除',exact:true}).click();
+      await dialog.waitFor({state:'detached'});
+      assert.equal(await panel.getByRole('tab',{name:language,exact:true}).count(),0);
+      assert.equal(await lyricSection.getByRole('tabpanel').innerText(),lyrics);
+    }
+    assert.equal(await panel.getByRole('tab').count(),1);
     await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
     await page.locator('.music-song').filter({hasText:'Song_0'}).click({position:{x:8,y:8}});
     const sourceSection=panel.getByRole('region',{name:'Cover 来源歌曲',exact:true});
@@ -237,7 +341,14 @@ const server = http.createServer((request,response)=>{
     await createButton.click();
     await nameInput.press('Escape');
     assert.equal(await createDialog.count(),0);
+    await page.getByRole('button',{name:'API 接入',exact:true}).click();
+    const translationApi=page.getByRole('region',{name:'歌词翻译 API',exact:true});
+    await translationApi.waitFor();
+    assert.equal(await translationApi.locator('.endpoint').count(),4);
+    assert.match(await translationApi.innerText(),/POST/);
+    assert.match(await translationApi.innerText(),/PUT/);
+    assert.match(await translationApi.locator('pre').innerText(),/"language": "zh-CN"/);
     assert.deepEqual(errors,[]);
-    console.log('Built UI verified: responsive details, copying, generation, deletion, all 205 SUNO imports, metadata-only songs, original prompt/lyrics/date/model/duration.');
+    console.log('Built UI verified: lyric translation tabs, add/edit/delete/retry, keyboard switching, per-song isolation, responsive details, copying, generation, deletion, all 205 SUNO imports, metadata-only songs, original prompt/lyrics/date/model/duration.');
   } finally {await browser.close();}
-})().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.close());
+})().catch(error=>{console.error(error);process.exitCode=1;});

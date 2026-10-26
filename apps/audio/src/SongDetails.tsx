@@ -1,19 +1,21 @@
 import {useEffect, useState} from 'react';
 import {Copy, Play, X} from 'lucide-react';
-import {t, locale} from './i18n';
+import {t} from './i18n';
+import {SongLyricsTabs, type TranslationRequest} from './SongLyricsTabs';
 import type {SongJob} from './MusicSongs';
 import {SongTiming, songDuration} from './SongTiming';
 import {PlaybackMark} from './PlaybackMark';
 import {isCoverSong,type CoverSource} from './songOrigin';
 
-export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlaySource}: {
+export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlaySource,translationRequest}: {
     job: SongJob;
+    translationRequest?: TranslationRequest;
     index: number;
     title: string;
     sourceJob?: SongJob;
     onClose: () => void;
     onPlay: () => void;
-    api:(path:string)=>Promise<any>;
+    api:(path:string,options?:RequestInit)=>Promise<any>;
     onPlaySource:(url:string,title:string)=>void;
 }) {
     const [copyStatus,setCopyStatus]=useState('');
@@ -87,7 +89,7 @@ export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlay
             {copyStatus && <p className={copyError ? 'song-error' : 'muted'} role={copyError ? 'alert' : 'status'}>{copyStatus}</p>}
             <section className="song-details-section"><div className="song-details-section-heading"><h3>{t('提示词')}</h3><button type="button" className="icon-button" disabled={!style} title={t('复制提示词')} aria-label={t('复制提示词')} onClick={()=>copy(style)}><Copy size={16}/></button></div><p className={'song-details-text'+(!style?' muted':'')}>{style || t('未保存提示词')}</p></section>
             {typeof request.description_prompt==='string'&&request.description_prompt&&<section className="song-details-section"><div className="song-details-section-heading"><h3>{t('生成描述')}</h3><button type="button" className="icon-button" title={t('复制')} onClick={()=>copy(String(request.description_prompt))}><Copy size={16}/></button></div><p className="song-details-text">{request.description_prompt}</p></section>}
-            <section className="song-details-section"><div className="song-details-section-heading"><h3>{t('歌词')}</h3><button type="button" className="icon-button" disabled={!lyrics} title={t('复制歌词')} aria-label={t('复制歌词')} onClick={()=>copy(lyrics)}><Copy size={16}/></button></div><p className={'song-details-text song-details-lyrics'+(!lyrics?' muted':'')}>{lyrics || t('未保存歌词')}</p></section>
+            <SongLyricsTabs jobId={job.id} index={index} lyrics={lyrics} api={api} onCopy={copy} translationRequest={translationRequest}/>
             <section className="song-details-section"><h3>{t('生成参数')}</h3><dl className="song-details-parameters">{parameters.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value===undefined || value===null || value==='' ? t('未保存') : String(value)}</dd></div>)}</dl></section>
         </div>
     </section>;
