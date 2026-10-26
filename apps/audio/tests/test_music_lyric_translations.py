@@ -64,6 +64,10 @@ def test_translations_crud_unique_language_and_restart(store):
     with pytest.raises(HTTPException) as missing:
         routes['DELETE']('song', 0, 'ja')
     assert missing.value.status_code == 404
+    with connect(manager.db_path) as db:
+        stored = db.execute('SELECT lyrics,deleted_at FROM music_lyric_translations WHERE job_id=? AND song_index=? AND language=?', ('song', 0, 'ja')).fetchone()
+        assert stored['lyrics'] and stored['deleted_at'] is not None
+    assert [item['language'] for item in routes['GET']('song', 0)['translations']] == ['zh-cn']
     with pytest.raises(HTTPException) as missing:
         routes['PUT']('song', 0, 'ja', TranslationText(lyrics='missing'))
     assert missing.value.status_code == 404
@@ -77,6 +81,11 @@ def test_translations_crud_unique_language_and_restart(store):
     assert restored['GET']('import', 0)['translations'][0]['lyrics'] == 'No audio needed'
     restored['DELETE']('song', 0, 'zh-CN')
     assert restored['GET']('song', 0) == {'translations': []}
+    revived = restored['POST']('song', 0, NewTranslation(language='zh-cn', lyrics='Restored translation'))
+    assert revived['lyrics'] == 'Restored translation'
+    assert restored['GET']('song', 0)['translations'][0]['lyrics'] == 'Restored translation'
+    with connect(manager.db_path) as db:
+        assert db.execute('SELECT COUNT(*) FROM music_lyric_translations WHERE job_id=? AND song_index=?', ('song', 0)).fetchone()[0] == 2
 
 
 @pytest.mark.parametrize('payload', [

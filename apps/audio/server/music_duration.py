@@ -62,7 +62,7 @@ class AudioDurations:
 
 def fill_import_duration(job, reader, ffmpeg=''):
     """Fill missing import metadata; return the recovered seconds for persistence."""
-    if job['request'].get('import_source') != 'suno-library':
+    if not job['request'].get('import_source'):
         return None
     files = (job.get('result') or {}).get('files', [])
     if not files:

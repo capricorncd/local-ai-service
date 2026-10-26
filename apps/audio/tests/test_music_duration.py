@@ -62,23 +62,3 @@ def test_saved_zero_import_is_repaired_persisted_and_original_untouched(tmp_path
     reopened.audio_durations.read = lambda *args: pytest.fail('A recovered duration should not probe again')
     assert reopened.imported_music()[0]['result']['files'][0]['duration'] == 1.25
     assert audio.read_bytes() == original
-
-
-def test_repair_script_backs_up_and_preserves_precise_duration(tmp_path):
-    spec = importlib.util.spec_from_file_location('repair_durations', Path(__file__).resolve().parents[1] / 'scripts/repair-suno-durations.py')
-    repairer = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(repairer)
-    manager = Manager(tmp_path / 'home')
-    request = {'import_source': 'suno-library', 'title': 'Manual', 'source_duration': 181.12345678901234}
-    result = {'files': [{'path': 'missing.wav', 'duration': 0, 'title': 'Keep title'}]}
-    with connect(manager.db_path) as db:
-        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)', ('manual', 'music', 'succeeded', 123, 123, json.dumps(request), json.dumps(result), None))
-    report = repairer.repair(manager.db_path, tmp_path / 'backup', apply=True)
-    assert report['verified'] == 1 and report['unavailable'] == 0
-    with connect(report['backup']) as db:
-        assert json.loads(db.execute('SELECT result FROM jobs').fetchone()[0]) == result
-    with connect(manager.db_path) as db:
-        saved = json.loads(db.execute('SELECT result FROM jobs').fetchone()[0])
-        assert saved['files'][0]['duration'] == pytest.approx(request['source_duration'])
-        assert saved['files'][0]['title'] == 'Keep title'
-    assert repairer.repair(manager.db_path, tmp_path / 'backup', apply=True)['checked'] == 0

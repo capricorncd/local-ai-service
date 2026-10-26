@@ -12,6 +12,9 @@ from server.core import Manager, connect
 def client(tmp_path):
     app = create_app(tmp_path / 'app', token='test-secret')
     with TestClient(app) as client:
+        async def wait_for_checks():
+            await app.state.manager.startup_task
+        client.portal.call(wait_for_checks)
         client.headers['Authorization'] = 'Bearer test-secret'
         yield client
 

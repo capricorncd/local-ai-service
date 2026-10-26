@@ -149,7 +149,7 @@ function App() {
         const timer=setTimeout(()=>setConnectionWaiting(false),60000);
         return()=>clearTimeout(timer);
     },[online]);
-    const connectionPending=!online&&connectionWaiting&&(!error||/Failed to fetch|fetch failed|NetworkError|Load failed|network request failed/i.test(error));
+    const connectionPending=!online&&connectionWaiting&&(!error||/服务正在初始化|Failed to fetch|fetch failed|NetworkError|Load failed|network request failed/i.test(error));
     const [editing, setEditing] = useState<ServiceName | null>(null);
     const [sounds, setSounds] = useState<Sound[]>([]);
     const [total, setTotal] = useState(0);
@@ -242,12 +242,12 @@ function App() {
             const c = isTauri() ? await invoke<Connection>('connection') : { base: 'http://127.0.0.1:19876', token: sessionStorage.getItem('local-ai-token') || '' };
             connRef.current = c;
             setConn(c);
-            const [s, cfg, j] = await Promise.all([api('/v1/status'), api('/v1/config'), api('/v1/jobs')]);
+            const s = await api('/v1/status');
             setStatus(s);
-            setConfig(cfg);
-            setJobs(j);
             setOnline(true);
             setError('');
+            // Let the visible page load its own lists without waiting for all jobs/config.
+            await Promise.all([api('/v1/config').then(setConfig), api('/v1/jobs').then(setJobs)]);
         }
         catch (e) {
             connRef.current = null;
@@ -279,7 +279,7 @@ function App() {
     finally {
         running = false;
     } }, 2500); return () => clearInterval(timer); }, [config]);
-    useEffect(() => { if (online)
+    useEffect(() => { if (online && (page === 'tts' || page === 'vc'))
         api('/v1/voices').then(setVoices).catch(e => notify(String(e))); }, [online, page]);
     useEffect(()=>{const stop=()=>{audioRef.current?.pause();if(audioRef.current){audioRef.current.removeAttribute('src');audioRef.current.load();}setPlayer(null);setPlayingUrl(null);setLoadingAudio(null);};const updated=()=>{stop();void connectService();};window.addEventListener('song-audio-edit-start',stop);window.addEventListener('song-audio-edited',updated);return()=>{window.removeEventListener('song-audio-edit-start',stop);window.removeEventListener('song-audio-edited',updated);};},[]);
     async function uploadVoice(file: File) { return uploadReference(file, api); }
@@ -358,7 +358,7 @@ function App() {
         setJobs(current => current.map(item => item.id===job.id ? {...item,deleted_indices:result.deleted_indices} : item));
         if (variation?.job_id === job.id && variation.audio_index===index) {setVariation(null);setVariationAbc('');}
         if (lyricsSong?.job.id===job.id && lyricsSong.index===index) setLyricsSong(null);
-        notify(t(job.request.import_source==='suno-library'?'已从列表移除，SUNO Library 中的原文件已保留。':'歌曲及对应歌谱已移入回收站，同批次其他歌曲已保留。'));
+        notify(t(!!job.request.import_source?'已从列表移除，原音频文件已保留。':'歌曲及对应歌谱已移入回收站，同批次其他歌曲已保留。'));
     }
     async function cancelMusicJob(job:SongJob) {
         const cancelled = await api(`/v1/jobs/${job.id}`, {method:'DELETE'});

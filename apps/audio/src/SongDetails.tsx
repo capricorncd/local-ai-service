@@ -40,7 +40,7 @@ export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlay
     const lyrics=typeof request.lyrics==='string' ? request.lyrics : '';
     const plan=request.mode==='full' ? t('完整规划 · 旋律与和弦') : request.mode==='melody' ? t('仅旋律') : request.mode==='off' ? t('直接生成') : undefined;
     const voice=request.vocal_gender==='male' ? t('男声') : request.vocal_gender==='female' ? t('女声') : request.vocal_gender==='default' ? t('默认') : undefined;
-    const parameters: [string,unknown][]=request.import_source==='suno-library'?[
+    const parameters: [string,unknown][]=!!request.import_source?[
         [t('来源工作区'),request.workspace],
         [t('分类'),Array.isArray(request.categories)?request.categories.join(', '):undefined],
         [t('纯音乐'),request.instrumental===true?t('是'):request.instrumental===false?t('否'):undefined],
@@ -70,10 +70,10 @@ export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlay
         <div className="song-details-header"><h2>{t('歌曲详情')}</h2><button type="button" className="icon-button" title={t('关闭歌曲详情')} aria-label={t('关闭歌曲详情')} onClick={onClose}><X size={18}/></button></div>
         <div className="song-details-body">
             <h3 className="song-details-title">{title}</h3>
-            {file?<div className="actions"><button type="button" className="button light" onClick={onPlay}><PlaybackMark source={file.url} label={t('播放')}/></button></div>:job.request.import_source==='suno-library'&&<div className="actions"><button type="button" className="button light" disabled><Play size={14}/>{t('播放')}</button><span className="muted">{t('未找到本地音频，无法播放或 Cover')}</span></div>}
+            {file?<div className="actions"><button type="button" className="button light" onClick={onPlay}><PlaybackMark source={file.url} label={t('播放')}/></button></div>:!!job.request.import_source&&<div className="actions"><button type="button" className="button light" disabled><Play size={14}/>{t('播放')}</button><span className="muted">{t('未找到本地音频，无法播放或 Cover')}</span></div>}
             <SongTiming created={job.created} duration={songDuration(file?.duration,request.source_duration)} fileTime={request.source_time_kind==='file_modified'} className="song-details-meta"/>
             {(job.result?.model || sourceJob?.result?.model) && <p className="song-details-model">{job.result?.model || sourceJob?.result?.model}</p>}
-            {request.import_source==='suno-library'&&<p className="muted">SUNO Library{file?' · '+t('音频引用原文件'): ' · '+t('仅歌曲信息')}</p>}
+            {!!request.import_source&&<p className="muted">{t('外部导入')}{file?' · '+t('音频引用原文件'): ' · '+t('仅歌曲信息')}</p>}
             {isStem && <p className="muted">{t('来源：{0}',String(job.request.source_title || ''))}</p>}
             {isCover&&<section className="song-details-section" aria-label={t('Cover 来源歌曲')}><h3>{t('Cover 来源歌曲')}</h3>
                 {sourceLoading?<p className="muted">{t('正在加载…')}</p>:sourceError?<p className="song-error" role="alert">{sourceError}</p>:coverSource?<>

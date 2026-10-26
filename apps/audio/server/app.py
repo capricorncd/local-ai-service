@@ -38,7 +38,7 @@ def create_app(home: Path | None = None, token: str | None = None):
 
     @asynccontextmanager
     async def lifespan(app):
-        await manager.start()
+        await manager.start(background=True)
         yield
         breeze_download.cancelled.set()
         await manager.close()
@@ -195,24 +195,8 @@ def create_app(home: Path | None = None, token: str | None = None):
     def imported_music():
         return manager.imported_music()
 
-    @app.post('/v1/music/imports', dependencies=secured)
-    async def import_music(payload: dict):
-        # Reuse the existing importer: preserve metadata, deduplicate and back up.
-        from .suno_import_api import import_music_payload
-        async with manager.control_lock:
-            return await asyncio.to_thread(import_music_payload, manager, payload)
-
-    @app.post('/v1/music/imports/relocate', dependencies=secured)
-    async def relocate_music_imports(payload: dict):
-        from .music_relocation_api import relocate_music_files
-        async with manager.control_lock:
-            return await asyncio.to_thread(relocate_music_files, manager, payload)
-
-    @app.post('/v1/music/imports/restore', dependencies=secured)
-    async def restore_music_imports(payload: dict):
-        from .music_relocation_api import restore_imported_music
-        async with manager.control_lock:
-            return await asyncio.to_thread(restore_imported_music, manager, payload)
+    from .music_imports import register_music_imports
+    register_music_imports(app, manager, secured)
 
     @app.get('/v1/music/jobs/{job_id}/source', dependencies=secured)
     def music_cover_source(job_id: str):

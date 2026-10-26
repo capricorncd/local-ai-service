@@ -1,6 +1,5 @@
 """Per-song lyric translations, independent of generation prompts and timing."""
 import re
-import sqlite3
 import time
 
 from fastapi import HTTPException
@@ -57,7 +56,7 @@ def register_lyric_translations(app, manager, secured):
     def require_song(job_id, index):
         song = manager.job(job_id)
         count = len((song.get('result') or {}).get('files', []))
-        if not count and song['request'].get('import_source') == 'suno-library':
+        if not count and song['request'].get('import_source'):
             count = 1
         if (song['service'] != 'music' or song['status'] != 'succeeded'
                 or not 0 <= index < count or index in song.get('deleted_indices', [])):
@@ -73,7 +72,7 @@ def register_lyric_translations(app, manager, secured):
     def list_translations(job_id: str, index: int):
         require_song(job_id, index)
         with connect(manager.db_path) as db:
-            rows = db.execute('SELECT language,lyrics,created,updated FROM music_lyric_translations WHERE job_id=? AND song_index=? ORDER BY created,language', (job_id, index))
+            rows = db.execute('SELECT language,lyrics,created,updated FROM music_lyric_translations WHERE job_id=? AND song_index=? AND deleted_at IS NULL ORDER BY created,language', (job_id, index))
             return {'translations': [dict(row) for row in rows]}
 
     @app.post(route, dependencies=secured, status_code=201, tags=['Music lyric translations'], summary='Add a lyric translation', response_model=LyricTranslation,
@@ -81,13 +80,17 @@ def register_lyric_translations(app, manager, secured):
     def add_translation(job_id: str, index: int, translation: NewTranslation):
         require_song(job_id, index)
         now = time.time()
-        try:
-            with connect(manager.db_path) as db:
-                db.execute('INSERT INTO music_lyric_translations VALUES (?,?,?,?,?,?)',
-                           (job_id, index, translation.language, translation.lyrics, now, now))
-        except sqlite3.IntegrityError as error:
-            raise HTTPException(409, '该语言已有翻译，请编辑现有翻译') from error
-        return {**translation.model_dump(), 'created': now, 'updated': now}
+        with connect(manager.db_path) as db:
+            row = db.execute('''INSERT INTO music_lyric_translations (job_id,song_index,language,lyrics,created,updated,deleted_at)
+                VALUES (?,?,?,?,?,?,NULL)
+                ON CONFLICT(job_id,song_index,language) DO UPDATE SET
+                    lyrics=excluded.lyrics, updated=excluded.updated, deleted_at=NULL
+                WHERE music_lyric_translations.deleted_at IS NOT NULL
+                RETURNING language,lyrics,created,updated''',
+                (job_id, index, translation.language, translation.lyrics, now, now)).fetchone()
+            if row is None:
+                raise HTTPException(409, 'This language already has a translation')
+        return dict(row)
 
     @app.put(route + '/{language}', dependencies=secured, tags=['Music lyric translations'], summary='Update a lyric translation', response_model=LyricTranslation,
              responses={404: {'description': 'Song or translation not found'}})
@@ -96,19 +99,19 @@ def register_lyric_translations(app, manager, secured):
         language = language_key(language)
         with connect(manager.db_path) as db:
             # A single statement returns the committed row without a read/write race.
-            row = db.execute('UPDATE music_lyric_translations SET lyrics=?,updated=? WHERE job_id=? AND song_index=? AND language=? RETURNING language,lyrics,created,updated',
+            row = db.execute('UPDATE music_lyric_translations SET lyrics=?,updated=? WHERE job_id=? AND song_index=? AND language=? AND deleted_at IS NULL RETURNING language,lyrics,created,updated',
                              (translation.lyrics, time.time(), job_id, index, language)).fetchone()
             if not row:
                 raise HTTPException(404, '歌词翻译不存在')
         return dict(row)
 
-    @app.delete(route + '/{language}', dependencies=secured, tags=['Music lyric translations'], summary='Delete a lyric translation', response_model=DeletedTranslation,
+    @app.delete(route + '/{language}', dependencies=secured, tags=['Music lyric translations'], summary='Hide a lyric translation', response_model=DeletedTranslation,
                 responses={404: {'description': 'Song or translation not found'}})
     def delete_translation(job_id: str, index: int, language: str):
         require_song(job_id, index)
         language = language_key(language)
         with connect(manager.db_path) as db:
-            deleted = db.execute('DELETE FROM music_lyric_translations WHERE job_id=? AND song_index=? AND language=?', (job_id, index, language)).rowcount
+            deleted = db.execute('UPDATE music_lyric_translations SET deleted_at=? WHERE job_id=? AND song_index=? AND language=? AND deleted_at IS NULL', (time.time(), job_id, index, language)).rowcount
             if not deleted:
                 raise HTTPException(404, '歌词翻译不存在')
         return {'deleted': True, 'language': language}

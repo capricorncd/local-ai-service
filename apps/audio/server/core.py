@@ -74,6 +74,7 @@ class Manager:
         self.process = None
         self.current = None
         self.worker_task = None
+        self.startup_task = None
         self.scan_lock = asyncio.Lock()
         self.control_lock = asyncio.Lock()
         self.audio_durations = AudioDurations()
@@ -87,6 +88,8 @@ class Manager:
             db.execute('CREATE TABLE IF NOT EXISTS music_playbacks (job_id TEXT, song_index INTEGER, played_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_annotations (job_id TEXT, song_index INTEGER, rating INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_lyric_translations (job_id TEXT NOT NULL, song_index INTEGER NOT NULL, language TEXT NOT NULL COLLATE NOCASE, lyrics TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(job_id,song_index,language))')
+            if 'deleted_at' not in {column['name'] for column in db.execute('PRAGMA table_info(music_lyric_translations)')}:
+                db.execute('ALTER TABLE music_lyric_translations ADD COLUMN deleted_at REAL')
             db.execute("INSERT OR IGNORE INTO music_workspaces SELECT DISTINCT group_name, ? FROM music_metadata WHERE group_name != ''", (time.time(),))
             db.execute("UPDATE jobs SET status='failed', error='程序退出，任务已中断；请重新提交' WHERE status IN ('queued','running')")
 
@@ -100,12 +103,29 @@ class Manager:
         with (self.home / 'service.log').open('a', encoding='utf-8') as out:
             out.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {message}\n')
 
-    async def start(self):
-        for name in ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library'):
-            await self.restart(name)
+    async def start(self, *, background=False):
+        names = ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library')
+        self.states = {name: {'status': 'checking', 'message': '正在检查配置'} for name in names}
+        async def initialize():
+            for name in names:
+                started = time.monotonic()
+                try:
+                    await self.restart(name)
+                except Exception as error:
+                    self.states[name] = {'status': 'needs_config', 'message': str(error)}
+                self.log(f'startup check {name}: {time.monotonic() - started:.3f}s')
         self.worker_task = asyncio.create_task(self.work())
+        if background:
+            # Publish the API before environment probes so the library is usable.
+            self.startup_task = asyncio.create_task(initialize())
+        else:
+            await initialize()
 
     async def close(self):
+        if self.startup_task:
+            self.startup_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.startup_task
         if self.worker_task:
             self.worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -194,6 +214,11 @@ class Manager:
                         probe = await asyncio.create_subprocess_exec(cfg.python, str(Path(__file__).with_name('worker.py')), '--probe', name, json.dumps(cfg.model_dump()), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, creationflags=CREATE_NO_WINDOW)
                         try:
                             out, err = await asyncio.wait_for(probe.communicate(), 45)
+                        except asyncio.CancelledError:
+                            if probe.returncode is None:
+                                probe.kill()
+                            await probe.wait()
+                            raise
                         except asyncio.TimeoutError:
                             probe.kill()
                             await probe.wait()
@@ -216,7 +241,7 @@ class Manager:
 
     def jobs(self):
         with connect(self.db_path) as db:
-            rows = db.execute("SELECT * FROM jobs WHERE id NOT IN (SELECT job_id FROM music_trash) AND COALESCE(json_extract(request, '$.import_source'), '') != 'suno-library' ORDER BY created DESC LIMIT 200").fetchall()
+            rows = db.execute("SELECT * FROM jobs WHERE id NOT IN (SELECT job_id FROM music_trash) AND COALESCE(json_extract(request, '$.import_source'), '') = '' ORDER BY created DESC LIMIT 200").fetchall()
         return [self.job_dict(row) for row in rows]
 
     def imported_music(self):
@@ -228,7 +253,7 @@ class Manager:
                 LEFT JOIN music_metadata m ON m.job_id=j.id AND m.song_index=0
                 LEFT JOIN music_annotations a ON a.job_id=j.id AND a.song_index=0
                 LEFT JOIN music_playbacks p ON p.job_id=j.id AND p.song_index=0
-                WHERE j.service='music' AND json_extract(j.request, '$.import_source')='suno-library'
+                WHERE j.service='music' AND COALESCE(json_extract(j.request, '$.import_source'), '') != ''
                 AND j.id NOT IN (SELECT job_id FROM music_trash)
                 AND j.id NOT IN (SELECT job_id FROM music_song_trash WHERE song_index=0)
                 ORDER BY j.created DESC, j.id""").fetchall()
@@ -284,7 +309,7 @@ class Manager:
     def annotate_music(self, job_id, index, rating, favorite):
         job = self.job(job_id)
         files = (job['result'] or {}).get('files', [])
-        count = len(files) or (1 if job['request'].get('import_source') == 'suno-library' else 0)
+        count = len(files) or (1 if bool(job['request'].get('import_source')) else 0)
         if job['service'] != 'music' or job['status'] != 'succeeded' or index < 0 or index >= count or index in job.get('deleted_indices', []):
             raise HTTPException(404, '歌曲不存在或尚未完成')
         with connect(self.db_path) as db:
@@ -330,10 +355,10 @@ class Manager:
         async with self.control_lock:
             job = self.job(job_id)
             files = (job['result'] or {}).get('files', [])
-            if job['request'].get('import_source') == 'suno-library':
+            if bool(job['request'].get('import_source')):
                 if index != 0 or index in job.get('deleted_indices', []):
                     raise HTTPException(404, '歌曲不存在')
-                # Imported audio belongs to Suno Library. Remove only this list entry.
+                # Externally owned audio stays in place. Remove only this list entry.
                 with connect(self.db_path) as db:
                     db.execute('INSERT INTO music_song_trash VALUES (?,?,?,?)', (job_id, index, '', time.time()))
                 return {'job_id': job_id, 'audio_index': index, 'trashed': True, 'deleted_indices': [index]}

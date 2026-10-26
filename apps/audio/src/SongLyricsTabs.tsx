@@ -71,19 +71,12 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
             <h3>{t('歌词')}</h3>
             <div className="song-lyrics-actions">
                 <button type="button" className="icon-button" title={t('添加翻译')} aria-label={t('添加翻译')} disabled={loading || !!error} onClick={() => setAction({kind: 'add'})}><Plus size={16}/></button>
-                <button type="button" className="icon-button" title={t('修改翻译')} aria-label={t('修改翻译')} disabled={loading || !!error || !translations.length} onClick={() => {
-                    const translation = selected || translations[0];
-                    setActive(translation.language); setNotice(''); setAction({kind: 'edit', translation});
-                }}><Pencil size={16}/></button>
-                {selected && <>
-                    <button type="button" className="icon-button" title={t('删除翻译')} aria-label={t('删除翻译')} onClick={() => setAction({kind: 'delete', translation: selected})}><Trash2 size={16}/></button>
-                </>}
                 <button type="button" className="icon-button" disabled={!text} title={t('复制歌词')} aria-label={t('复制歌词')} onClick={() => void onCopy(text)}><Copy size={16}/></button>
             </div>
         </div>
         {notice && <p className="muted" role="status">{notice}</p>}
         <div className="song-lyrics-tabs" role="tablist" aria-label={t('歌词语言')}>
-            {tabs.map((tab, index) => <button key={tab.language} type="button" role="tab" id={id + '-' + tab.language} aria-controls={id + '-panel'} aria-selected={active === tab.language} tabIndex={active === tab.language ? 0 : -1} onClick={() => setActive(tab.language)} onKeyDown={event => {
+            {tabs.map((tab, index) => <span className="song-lyrics-tab" key={tab.language}><button type="button" role="tab" id={id + '-' + tab.language} aria-controls={id + '-panel'} aria-selected={active === tab.language} tabIndex={active === tab.language ? 0 : -1} onClick={() => setActive(tab.language)} onKeyDown={event => {
                 let next = index;
                 if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
                 else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
@@ -92,9 +85,15 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
                 else return;
                 event.preventDefault();
                 setActive(tabs[next].language);
-                const target = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
+                const target = event.currentTarget.closest('.song-lyrics-tabs')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
                 target?.focus(); target?.scrollIntoView({block: 'nearest', inline: 'nearest'});
-            }}>{tab.label}</button>)}
+            }}>{tab.label}</button>{tab.language && <span className="song-lyrics-tab-actions"><button type="button" className="song-lyrics-tab-action" title={t('修改翻译')} aria-label={t('修改翻译') + ' ' + tab.label} onClick={() => {
+                const translation = translations.find(item => item.language === tab.language);
+                if (translation) { setActive(tab.language); setNotice(''); setAction({kind: 'edit', translation}); }
+            }}><Pencil size={13}/></button><button type="button" className="song-lyrics-tab-action" title={t('删除翻译')} aria-label={t('删除翻译') + ' ' + tab.label} onClick={() => {
+                const translation = translations.find(item => item.language === tab.language);
+                if (translation) { setActive(tab.language); setNotice(''); setAction({kind: 'delete', translation}); }
+            }}><Trash2 size={13}/></button></span>}</span>)}
         </div>
         {loading && <p className="muted" role="status">{t('正在加载翻译…')}</p>}
         {error && <div className="song-lyrics-error"><p className="song-error" role="alert">{error}</p><button type="button" className="button light" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</button></div>}
