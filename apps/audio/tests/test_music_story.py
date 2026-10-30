@@ -16,7 +16,7 @@ from server import music_story
 
 @pytest.fixture
 def handoff(tmp_path, monkeypatch):
-    async def noop(self):
+    async def noop(self, **kwargs):
         pass
     monkeypatch.setattr(Manager, 'start', noop)
     monkeypatch.setattr(Manager, 'close', noop)
