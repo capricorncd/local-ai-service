@@ -1,9 +1,12 @@
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
 import os
 import secrets
 import sqlite3
+import shutil
 import subprocess
 import time
 import uuid
@@ -85,12 +88,24 @@ class Manager:
             db.execute('CREATE TABLE IF NOT EXISTS music_song_trash (job_id TEXT, song_index INTEGER, directory TEXT NOT NULL, trashed_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_metadata (job_id TEXT, song_index INTEGER, title TEXT, group_name TEXT, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_workspaces (name TEXT PRIMARY KEY, created REAL NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS music_album_songs (workspace_name TEXT NOT NULL, job_id TEXT NOT NULL, song_index INTEGER NOT NULL, position INTEGER NOT NULL, is_lead INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(workspace_name,job_id,song_index))')
+            db.execute('CREATE UNIQUE INDEX IF NOT EXISTS music_album_one_lead ON music_album_songs(workspace_name) WHERE is_lead=1')
+            workspace_columns = {column['name'] for column in db.execute('PRAGMA table_info(music_workspaces)')}
+            for column, definition in (
+                ('title', "TEXT NOT NULL DEFAULT ''"),
+                ('description', "TEXT NOT NULL DEFAULT ''"),
+                ('genre', "TEXT NOT NULL DEFAULT ''"),
+                ('cover', 'BLOB'),
+                ('cover_mime', 'TEXT'),
+            ):
+                if column not in workspace_columns:
+                    db.execute(f'ALTER TABLE music_workspaces ADD COLUMN {column} {definition}')
             db.execute('CREATE TABLE IF NOT EXISTS music_playbacks (job_id TEXT, song_index INTEGER, played_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_annotations (job_id TEXT, song_index INTEGER, rating INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_lyric_translations (job_id TEXT NOT NULL, song_index INTEGER NOT NULL, language TEXT NOT NULL COLLATE NOCASE, lyrics TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(job_id,song_index,language))')
             if 'deleted_at' not in {column['name'] for column in db.execute('PRAGMA table_info(music_lyric_translations)')}:
                 db.execute('ALTER TABLE music_lyric_translations ADD COLUMN deleted_at REAL')
-            db.execute("INSERT OR IGNORE INTO music_workspaces SELECT DISTINCT group_name, ? FROM music_metadata WHERE group_name != ''", (time.time(),))
+            db.execute("INSERT OR IGNORE INTO music_workspaces (name, created) SELECT DISTINCT group_name, ? FROM music_metadata WHERE group_name != ''", (time.time(),))
             db.execute("UPDATE jobs SET status='failed', error='程序退出，任务已中断；请重新提交' WHERE status IN ('queued','running')")
 
     def save(self, config):
@@ -336,8 +351,129 @@ class Manager:
         with connect(self.db_path) as db:
             if db.execute('SELECT 1 FROM music_workspaces WHERE name=?', (name,)).fetchone():
                 raise HTTPException(409, '工作区已存在')
-            db.execute('INSERT INTO music_workspaces VALUES (?,?)', (name, time.time()))
+            db.execute('INSERT INTO music_workspaces (name, created) VALUES (?,?)', (name, time.time()))
         return {'name': name}
+
+    def rename_music_workspace(self, old_name, new_name):
+        old_name, new_name = old_name.strip(), new_name.strip()
+        if not old_name or not new_name or len(new_name) > 60:
+            raise HTTPException(422, '工作区名称应为 1～60 个字符')
+        with connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM music_workspaces WHERE name=?', (old_name,)).fetchone():
+                raise HTTPException(404, '工作区不存在')
+            if old_name == new_name:
+                return {'name': new_name}
+            if db.execute('SELECT 1 FROM music_workspaces WHERE name=?', (new_name,)).fetchone():
+                raise HTTPException(409, '工作区名称已存在')
+            db.execute('UPDATE music_workspaces SET name=? WHERE name=?', (new_name, old_name))
+            db.execute('UPDATE music_album_songs SET workspace_name=? WHERE workspace_name=?', (new_name, old_name))
+            db.execute('UPDATE music_metadata SET group_name=? WHERE group_name=?', (new_name, old_name))
+            for field in ('workspace', 'source_group'):
+                db.execute("UPDATE jobs SET request=json_set(request, '$." + field + "', ?) WHERE json_extract(request, '$." + field + "')=?", (new_name, old_name))
+        return {'name': new_name}
+
+    def music_workspace_details(self, name):
+        with connect(self.db_path) as db:
+            row = db.execute('SELECT name,title,description,genre,cover,cover_mime FROM music_workspaces WHERE name=?', (name,)).fetchone()
+        if row is None:
+            raise HTTPException(404, '工作区不存在')
+        cover = ('data:' + row['cover_mime'] + ';base64,' + base64.b64encode(row['cover']).decode('ascii')) if row['cover'] else None
+        return {'name': row['name'], 'title': row['title'] or row['name'],
+                'description': row['description'], 'genre': row['genre'], 'cover': cover}
+
+    def update_music_workspace_details(self, name, details, *, partial=False):
+        if partial and not (details.model_fields_set & {'title', 'description', 'genre', 'cover_base64', 'remove_cover'}):
+            raise HTTPException(422, '至少提供一个需要修改的字段')
+        cover = None
+        if details.cover_base64 is not None:
+            if not details.cover_mime or details.remove_cover:
+                raise HTTPException(422, '封面数据无效')
+            try:
+                cover = base64.b64decode(details.cover_base64, validate=True)
+            except (ValueError, binascii.Error):
+                raise HTTPException(422, '封面数据无效')
+            if not cover or len(cover) > 5 * 1024 * 1024:
+                raise HTTPException(413, '封面图片不能超过 5 MB')
+            signatures = {'image/png': cover.startswith(b'\x89PNG\r\n\x1a\n'),
+                          'image/jpeg': cover.startswith(b'\xff\xd8\xff'),
+                          'image/webp': cover.startswith(b'RIFF') and cover[8:12] == b'WEBP'}
+            if not signatures[details.cover_mime]:
+                raise HTTPException(415, '封面格式无效')
+        with connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute('SELECT title,description,genre FROM music_workspaces WHERE name=?', (name,)).fetchone()
+            if existing is None:
+                raise HTTPException(404, '工作区不存在')
+            title = (existing['title'] or name) if partial and details.title is None else details.title.strip()
+            description = existing['description'] if partial and details.description is None else details.description.strip()
+            genre = existing['genre'] if partial and details.genre is None else details.genre.strip()
+            if not title:
+                raise HTTPException(422, '专辑标题不能为空')
+            if cover is not None:
+                db.execute('UPDATE music_workspaces SET title=?,description=?,genre=?,cover=?,cover_mime=? WHERE name=?',
+                           (title, description, genre, cover, details.cover_mime, name))
+            elif details.remove_cover:
+                db.execute('UPDATE music_workspaces SET title=?,description=?,genre=?,cover=NULL,cover_mime=NULL WHERE name=?',
+                           (title, description, genre, name))
+            else:
+                db.execute('UPDATE music_workspaces SET title=?,description=?,genre=? WHERE name=?',
+                           (title, description, genre, name))
+        return self.music_workspace_details(name)
+
+    def music_album_songs(self, name):
+        with connect(self.db_path) as db:
+            if not db.execute('SELECT 1 FROM music_workspaces WHERE name=?', (name,)).fetchone():
+                raise HTTPException(404, '工作区不存在')
+            entries = db.execute('SELECT job_id,song_index,position,is_lead FROM music_album_songs WHERE workspace_name=? ORDER BY position,job_id,song_index', (name,)).fetchall()
+        result = []
+        for entry in entries:
+            try:
+                job = self.job(entry['job_id'])
+            except HTTPException:
+                continue
+            index = entry['song_index']
+            files = (job['result'] or {}).get('files', [])
+            if index in job.get('deleted_indices', []) or index >= len(files):
+                continue
+            titles = job['request'].get('song_titles') or []
+            title = (job.get('song_metadata') or {}).get(str(index), {}).get('title') or files[index].get('title') or (titles[index] if index < len(titles) else job['request'].get('title')) or job['id']
+            result.append({'job_id': job['id'], 'song_index': index, 'title': title, 'position': entry['position'], 'is_lead': bool(entry['is_lead'])})
+        return result
+
+    def set_music_album_song(self, name, job_id, index, *, included):
+        job = self.job(job_id)
+        files = (job['result'] or {}).get('files', [])
+        group = (job.get('song_metadata') or {}).get(str(index), {}).get('group', job['request'].get('source_group', job['request'].get('workspace', '')))
+        if job['service'] != 'music' or job['status'] != 'succeeded' or index < 0 or index >= len(files) or index in job.get('deleted_indices', []) or group != name:
+            raise HTTPException(404, '当前工作区中没有这首歌曲')
+        with connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM music_workspaces WHERE name=?', (name,)).fetchone():
+                raise HTTPException(404, '工作区不存在')
+            if included:
+                db.execute('INSERT OR IGNORE INTO music_album_songs (workspace_name,job_id,song_index,position) VALUES (?,?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM music_album_songs WHERE workspace_name=?))', (name, job_id, index, name))
+            else:
+                db.execute('DELETE FROM music_album_songs WHERE workspace_name=? AND job_id=? AND song_index=?', (name, job_id, index))
+        return self.music_album_songs(name)
+
+    def lead_music_album_song(self, name, job_id, index):
+        if not any(song['job_id'] == job_id and song['song_index'] == index for song in self.music_album_songs(name)):
+            raise HTTPException(404, '专辑中没有这首歌曲')
+        with connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM music_album_songs WHERE workspace_name=? AND job_id=? AND song_index=?', (name, job_id, index)).fetchone():
+                raise HTTPException(404, '专辑中没有这首歌曲')
+            db.execute('UPDATE music_album_songs SET is_lead=0 WHERE workspace_name=?', (name,))
+            db.execute('UPDATE music_album_songs SET is_lead=1 WHERE workspace_name=? AND job_id=? AND song_index=?', (name, job_id, index))
+        return self.music_album_songs(name)
+
+    def clear_music_album_lead(self, name):
+        with connect(self.db_path) as db:
+            if not db.execute('SELECT 1 FROM music_workspaces WHERE name=?', (name,)).fetchone():
+                raise HTTPException(404, '工作区不存在')
+            db.execute('UPDATE music_album_songs SET is_lead=0 WHERE workspace_name=?', (name,))
+        return self.music_album_songs(name)
 
     def edit_song(self, job_id, index, title, group):
         job = self.job(job_id)
@@ -345,9 +481,12 @@ class Manager:
         if job['service'] != 'music' or index < 0 or index >= count or index in job.get('deleted_indices', []):
             raise HTTPException(404, '歌曲不存在')
         with connect(self.db_path) as db:
+            previous = (job.get('song_metadata') or {}).get(str(index), {}).get('group', job['request'].get('source_group', job['request'].get('workspace', '')))
+            if previous != group:
+                db.execute('DELETE FROM music_album_songs WHERE workspace_name=? AND job_id=? AND song_index=?', (previous, job_id, index))
             db.execute('INSERT INTO music_metadata VALUES (?,?,?,?) ON CONFLICT(job_id,song_index) DO UPDATE SET title=excluded.title,group_name=excluded.group_name', (job_id,index,title,group))
             if group:
-                db.execute('INSERT OR IGNORE INTO music_workspaces VALUES (?,?)', (group, time.time()))
+                db.execute('INSERT OR IGNORE INTO music_workspaces (name, created) VALUES (?,?)', (group, time.time()))
         return self.job(job_id)
 
     async def trash_music_song(self, job_id, index):
@@ -466,7 +605,7 @@ class Manager:
         titles = set()
         for row in rows:
             request = json.loads(row['request'])
-            if request.get('operation') == 'transcribe':
+            if request.get('operation') in ('transcribe', 'analyze'):
                 continue
             files = json.loads(row['result'] or '{}').get('files', [])
             saved = request.get('song_titles', [])
@@ -480,6 +619,15 @@ class Manager:
 
     async def submit(self, name, request):
         async with self.control_lock:
+            analysis = name == 'music' and request.get('operation') == 'analyze'
+            if analysis:
+                with connect(self.db_path) as db:
+                    row = db.execute("""SELECT * FROM jobs WHERE service='music' AND status IN ('queued','running')
+                        AND json_extract(request,'$.operation')='analyze' AND json_extract(request,'$.source_job_id')=?
+                        AND json_extract(request,'$.source_audio_index')=? ORDER BY created DESC LIMIT 1""",
+                        (request['source_job_id'], request['source_audio_index'])).fetchone()
+                if row:
+                    return self.job_dict(row)
             if name == 'music' and request.get('operation') == 'separate':
                 # One in-flight separation per original track, including rapid double-clicks.
                 for job in self.jobs():
@@ -491,6 +639,11 @@ class Manager:
                 issues = check_breeze(self.active.tts.model_dump())
                 if not self.active.tts.enabled or issues:
                     raise HTTPException(503, '；'.join(issues) or '文字转语音服务已停用')
+            elif analysis:
+                # Analysis does not require a YuE2 checkpoint or a ready generation service.
+                cfg = self.active.music
+                if not cfg.enabled or not Path(cfg.python).is_file() or not (Path(cfg.ffmpeg).is_file() or shutil.which(cfg.ffmpeg)):
+                    raise HTTPException(503, '请配置音乐 Python 和 FFmpeg，并启用音乐服务后再分析')
             else:
                 self.require(name)
             if self.queue.full():
@@ -517,7 +670,7 @@ class Manager:
                     if request.get(key) is None:
                         request[key] = cfg[key]
                 request['count'] = request.get('count') or cfg['default_count']
-            if name == 'music' and request.get('operation') != 'separate':
+            if name == 'music' and request.get('operation') not in ('separate', 'analyze'):
                 if request.get('seed') == -1:
                     request['seed'] = secrets.randbelow(2**32-1)
                 from .music_names import song_titles
@@ -528,9 +681,9 @@ class Manager:
                 request['song_titles'] = song_titles(request.get('title', ''), request['count'], self.existing_music_titles())
             with connect(self.db_path) as db:
                 db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL,NULL)', (job_id, name, 'queued', time.time(), time.time(), json.dumps(request)))
-                if name == 'music' and request.get('operation') != 'separate' and request.get('workspace'):
+                if name == 'music' and request.get('operation') not in ('separate', 'analyze') and request.get('workspace'):
                     group = request['workspace']
-                    db.execute('INSERT OR IGNORE INTO music_workspaces VALUES (?,?)', (group, time.time()))
+                    db.execute('INSERT OR IGNORE INTO music_workspaces (name, created) VALUES (?,?)', (group, time.time()))
                     for index, title in enumerate(request['song_titles']):
                         db.execute('INSERT INTO music_metadata VALUES (?,?,?,?)', (job_id, index, title, group))
             self.queue.put_nowait((job_id, name, request, cfg))

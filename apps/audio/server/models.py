@@ -171,6 +171,26 @@ class Config(StrictModel):
 class MusicWorkspaceRequest(StrictModel):
     name: str = Field(min_length=1, max_length=60)
 
+class MusicWorkspaceRenameRequest(StrictModel):
+    old_name: str = Field(min_length=1, max_length=60)
+    new_name: str = Field(min_length=1, max_length=60)
+
+class MusicWorkspaceDetailsRequest(StrictModel):
+    title: str = Field('', max_length=120)
+    description: str = Field('', max_length=100000)
+    genre: str = Field('', max_length=120)
+    cover_base64: str | None = Field(None, max_length=8_000_000)
+    cover_mime: Literal['image/png', 'image/jpeg', 'image/webp'] | None = None
+    remove_cover: bool = False
+
+class MusicWorkspaceDetailsPatch(StrictModel):
+    title: str | None = Field(None, max_length=120)
+    description: str | None = Field(None, max_length=100000)
+    genre: str | None = Field(None, max_length=120)
+    cover_base64: str | None = Field(None, max_length=8_000_000)
+    cover_mime: Literal['image/png', 'image/jpeg', 'image/webp'] | None = None
+    remove_cover: bool = False
+
 class MusicAnnotationRequest(StrictModel):
     rating: int = Field(ge=0, le=5, strict=True)
     favorite: bool = Field(strict=True)

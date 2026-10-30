@@ -138,7 +138,7 @@ def import_music(manager, payload):
                             json.dumps(request, ensure_ascii=False), json.dumps(result, ensure_ascii=False)))
                 db.execute('INSERT INTO music_metadata VALUES (?,?,?,?)', (job_id, 0, song.title, song.workspace))
                 if song.workspace:
-                    db.execute('INSERT OR IGNORE INTO music_workspaces VALUES (?,?)', (song.workspace, now))
+                    db.execute('INSERT OR IGNORE INTO music_workspaces (name, created) VALUES (?,?)', (song.workspace, now))
                 outcomes.append(dict(source_key=song.source_key, id=job_id, status='added'))
     return dict(added=len(ready), skipped=len(payload.songs)-len(ready),
                 songs=outcomes, backup=str(backup) if backup else None)

@@ -2,6 +2,8 @@
 
 [English](README.md) | 中文文档
 
+新增左侧 **音乐分析** 页面和歌曲菜单 **自动分析**：支持上传音频、生成 BPM／节拍／鼓点／乐器及人声候选时间轴，边试听边定位、校正、添加事件并保存版本，导出 JSON／TXT。自动候选保持待确认，源音频变化后提示重新分析。外部程序可用现有 Bearer API Key 调用，无需桌面密钥，详见 [音乐分析 API](docs/music-analysis-api.md)。
+
 歌曲菜单新增「发送到分镜管理」：先启动分镜 APP，选择项目发送音频、歌词、风格提示词和 Karaoke。没有 Karaoke 时可对齐歌词或明确继续；关闭对齐窗口取消待发送。重复发送需确认覆盖，新版本保留旧正文与旧音频历史；现有分镜保留、制作进度重新待确认。详见 [MV 接口与版本规则](../story/docs/MV-API.md)。卡片只显示 `mm:ss.毫秒` 时长，生成时间保留在详情，下载位于人声分离之后，打开文件夹仍在原菜单位置。
 
 音乐生成新增可选 **speedyrulz / Starnodes2024 LoRA**，默认关闭。支持原生 ComfyUI safetensors 文件选择、声学 / 规划权重配置和接口调用，详见 [YuE2 LoRA 使用说明](docs/music-lora.md)。本次提供选择和加载功能，不包含训练。
@@ -103,6 +105,8 @@ Windows 本地 AI 服务管理程序：**Tauri v2 / Rust + React + Lucide**。Ru
 YuE2 使用 Comfy-Org 合并 checkpoint，内含语言/生成模型与音频 VAE。`encoder_path` 保留用于未来转谱/翻唱扩展；**当前歌词生成不加载 SheetSage2，也尚未提供翻唱 API**。时长参数是生成上限，达到上限可能截断歌曲。MossFormer2 专用于语音增强，输出 48 kHz 单声道 WAV；视频取第一条音轨，超过处理时长上限则报错，不静默截断。
 
 ## HTTP API
+
+工作区（专辑）详情的读取和修改接口见 [工作区专辑信息 API](docs/music-workspace-api.md)。
 
 完整机器可读规范：`GET /openapi.json`。FastAPI 交互文档：`/docs`（Swagger UI 资源需要网络）。下述业务接口均需要 `Authorization: Bearer <API_KEY>`。
 

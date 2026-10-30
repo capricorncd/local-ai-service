@@ -45,7 +45,7 @@ def create_app(home: Path | None = None, token: str | None = None):
 
     app = FastAPI(title='Local AI Service', version='0.1.0', lifespan=lifespan, description='本地音频 AI 服务。所有业务接口使用 Bearer API Key；模型按任务加载并释放。')
     app.state.manager = manager
-    app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:1420', 'http://localhost:1420', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost'], allow_methods=['GET', 'POST', 'PUT', 'DELETE'], allow_headers=['Authorization', 'Content-Type', 'X-Desktop-Key'])
+    app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:1420', 'http://localhost:1420', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost'], allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allow_headers=['Authorization', 'Content-Type', 'X-Desktop-Key'])
     bearer = HTTPBearer(auto_error=False)
 
     def auth(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -302,7 +302,7 @@ def create_app(home: Path | None = None, token: str | None = None):
         from .music_lora import catalog
         return catalog(manager.active.music.lora_dir)
 
-    from .models import SongMetadata, MusicWorkspaceRequest, MusicAnnotationRequest
+    from .models import SongMetadata, MusicWorkspaceRequest, MusicWorkspaceRenameRequest, MusicWorkspaceDetailsRequest, MusicWorkspaceDetailsPatch, MusicAnnotationRequest
 
     @app.put('/v1/music/jobs/{job_id}/songs/{index}/annotation', dependencies=secured)
     def annotate_music(job_id: str, index: int, annotation: MusicAnnotationRequest):
@@ -315,6 +315,42 @@ def create_app(home: Path | None = None, token: str | None = None):
     @app.post('/v1/music/workspaces', dependencies=secured, status_code=201)
     def create_music_workspace(request: MusicWorkspaceRequest):
         return manager.create_music_workspace(request.name)
+
+    @app.post('/v1/music/workspaces/rename', dependencies=secured)
+    def rename_music_workspace(request: MusicWorkspaceRenameRequest):
+        return manager.rename_music_workspace(request.old_name, request.new_name)
+
+    @app.get('/v1/music/workspaces/{name}/details', dependencies=secured)
+    def music_workspace_details(name: str):
+        return manager.music_workspace_details(name)
+
+    @app.put('/v1/music/workspaces/{name}/details', dependencies=secured)
+    def update_music_workspace_details(name: str, request: MusicWorkspaceDetailsRequest):
+        return manager.update_music_workspace_details(name, request)
+
+    @app.patch('/v1/music/workspaces/{name}/details', dependencies=secured)
+    def patch_music_workspace_details(name: str, request: MusicWorkspaceDetailsPatch):
+        return manager.update_music_workspace_details(name, request, partial=True)
+
+    @app.get('/v1/music/workspaces/{name}/songs', dependencies=secured)
+    def music_album_songs(name: str):
+        return manager.music_album_songs(name)
+
+    @app.post('/v1/music/workspaces/{name}/songs/{job_id}/{index}', dependencies=secured)
+    def add_music_album_song(name: str, job_id: str, index: int):
+        return manager.set_music_album_song(name, job_id, index, included=True)
+
+    @app.delete('/v1/music/workspaces/{name}/songs/{job_id}/{index}', dependencies=secured)
+    def remove_music_album_song(name: str, job_id: str, index: int):
+        return manager.set_music_album_song(name, job_id, index, included=False)
+
+    @app.put('/v1/music/workspaces/{name}/songs/{job_id}/{index}/lead', dependencies=secured)
+    def set_music_album_lead(name: str, job_id: str, index: int):
+        return manager.lead_music_album_song(name, job_id, index)
+
+    @app.delete('/v1/music/workspaces/{name}/lead', dependencies=secured)
+    def clear_music_album_lead(name: str):
+        return manager.clear_music_album_lead(name)
 
     @app.put('/v1/music/jobs/{job_id}/songs/{index}', dependencies=secured)
     def edit_song(job_id: str, index: int, metadata: SongMetadata):
@@ -678,4 +714,6 @@ def create_app(home: Path | None = None, token: str | None = None):
     register_lyric_translations(app, manager, secured)
     from .music_story import register_music_story
     register_music_story(app, manager, secured, song_lyrics_source, latest_song_lyrics)
+    from .music_analysis_api import register_music_analysis
+    register_music_analysis(app, manager, secured, song_lyrics_source, latest_song_lyrics, upload_path, upload)
     return app

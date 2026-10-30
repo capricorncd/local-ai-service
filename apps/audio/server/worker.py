@@ -48,6 +48,9 @@ def lyrics(cfg, request, output):
     return generate(cfg, request, output)
 
 def music(cfg, request, output):
+    if request.get('operation') == 'analyze':
+        from music_analysis import analyze_music
+        return analyze_music(cfg, request, output)
     if request.get('operation') == 'transcribe':
         from score_worker import transcribe_music
         return transcribe_music(cfg, request, output)
@@ -231,6 +234,10 @@ if __name__ == '__main__':
         cfg = payload['config']
         os.environ['HF_HUB_OFFLINE'] = '1'
         os.environ['TRANSFORMERS_OFFLINE'] = '1'
+        if payload['service'] == 'music' and payload['request'].get('operation') == 'analyze':
+            # Only official analysis weights are downloaded; audio never leaves this process.
+            os.environ['HF_HUB_OFFLINE'] = '0'
+            os.environ['TRANSFORMERS_OFFLINE'] = '0'
         os.environ['HF_HOME'] = str(Path(__file__).resolve().parents[1] / 'runtimes/hf-cache')
         os.environ['MPLCONFIGDIR'] = str(Path(__file__).resolve().parents[1] / 'runtimes/matplotlib-cache')
         if cfg['device'] == 'cpu':

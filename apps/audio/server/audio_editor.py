@@ -99,6 +99,7 @@ def register_audio_editor(app, manager, secured):
                 file.setdefault('audio_edits',[]).append({**edit.model_dump(), 'backup':None if edit.overwrite else str(backup)})
                 db.execute('UPDATE jobs SET result=? WHERE id=?',(json.dumps(result,ensure_ascii=False),job_id))
                 db.execute("UPDATE jobs SET request=json_set(request,'$.source_audio_stale',1) WHERE service='lyrics' AND json_extract(request,'$.source_job_id')=? AND json_extract(request,'$.source_audio_index')=?",(job_id,index))
+                db.execute("UPDATE jobs SET request=json_set(request,'$.source_audio_stale',1) WHERE service='music' AND json_extract(request,'$.operation')='analyze' AND json_extract(request,'$.source_job_id')=? AND json_extract(request,'$.source_audio_index')=?",(job_id,index))
             replaced=False
             if edit.overwrite:backup.unlink()
             return {'saved':True,'duration':output['duration'],'backup':None if edit.overwrite else str(backup),'job':manager.job(job_id)}
