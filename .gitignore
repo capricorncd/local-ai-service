@@ -195,3 +195,7 @@ Desktop.ini
 /apps/audio/scripts/check-playback.ps1
 /apps/audio/scripts/recover-song-history.py
 /AGENTS.md
+
+# Temporary test output
+/apps/audio/.test-tmp-*/
+/.write-probe.txt
