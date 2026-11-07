@@ -1,5 +1,7 @@
 # 工作区（专辑）信息接口
 
+[音频 API 总览](API.md) · [完整接口与字段参考](API-REFERENCE.md)
+
 服务默认地址：`http://127.0.0.1:19876`。所有接口需要请求头 `Authorization: Bearer <API_KEY>`；JSON 写入还需要 `Content-Type: application/json`。工作区名称放在 URL 中，调用前须进行 URL 编码。
 
 | 方法 | 路径 | 用途 |
@@ -55,7 +57,7 @@ Invoke-RestMethod -Method Patch -Uri "$base/v1/music/workspaces/$album/details" 
 
 ## 专辑歌曲
 
-歌曲在工作区内并不意味着已经加入专辑。先从 `/v1/jobs` 获取歌曲的 `job_id` 和从 0 开始的歌曲索引，再使用以下接口。加入和移除操作只影响专辑归属，不移动工作区中的歌曲，也不会删除音频。
+歌曲在工作区内并不意味着已经加入专辑。生成歌曲从 `/v1/jobs` 取得 job_id 和从 0 开始的歌曲索引；外部导入歌曲从 `/v1/music/imports` 取得，主音轨索引为 0。加入和移除操作只影响专辑归属，不移动工作区中的歌曲，也不会删除音频。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -66,3 +68,13 @@ Invoke-RestMethod -Method Patch -Uri "$base/v1/music/workspaces/$album/details" 
 | `DELETE` | `/v1/music/workspaces/{name}/lead` | 清除主打歌设置 |
 
 这些接口返回专辑歌曲数组；每项包含 `job_id`、`song_index`、`title`、预留的 `position` 排序字段，以及 `is_lead` 主打歌标记。加入时自动分配顺序；排序和主打歌的页面操作尚未开放。工作区改名保留专辑归属，歌曲移到其他工作区时自动移出原专辑。
+
+## 工作区与歌曲信息
+
+`GET /v1/music/workspaces` 返回工作区名称数组。`POST /v1/music/workspaces` 接收 `{"name":"One More Replay"}`，首次成功 201 `{"name":"One More Replay"}`，重名 409。rename 返回 200 `{name}`，同步专辑关系及歌曲分组。
+
+`PUT /v1/music/jobs/{job_id}/songs/{index}` 接收 `{"title":"歌名","group":"工作区名称"}`，返回更新后的完整 Job。title 最多 120 字，group 最多 60 字；group 为空表示无分组，非空工作区自动创建。与加入专辑是两个独立操作，不能用专辑 songs 接口移动歌曲分组。
+
+`PUT /v1/music/jobs/{job_id}/songs/{index}/annotation` 接收 `{"rating":5,"favorite":true}` 并返回同形对象；两字段均必填，rating 必须为 0..5 的严格整数，favorite 为严格布尔值。`POST /v1/music/jobs/{job_id}/songs/{index}/played` 无请求体，返回 `{played_indices:[0]}`，应在实际播放开始后调用。
+
+专辑 songs 的增删和 lead 操作均无请求体，直接返回完整专辑歌曲数组，不是 `{songs:[...]}` 包装。歌曲须属于该工作区且完成并未回收；主打歌须先加入专辑，每张专辑最多一个。position 当前由追加顺序生成，暂未提供调整排序的公开写入接口。

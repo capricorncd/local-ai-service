@@ -1,5 +1,7 @@
 # Local AI Service
 
+[音频 API 总览与完整接口参考](docs/API.md)
+
 [English](README.md) | 中文文档
 
 新增左侧 **音乐分析** 页面和歌曲菜单 **自动分析**：支持上传音频、生成 BPM／节拍／鼓点／乐器及人声候选时间轴，边试听边定位、校正、添加事件并保存版本，导出 JSON／TXT。自动候选保持待确认，源音频变化后提示重新分析。外部程序可用现有 Bearer API Key 调用，无需桌面密钥，详见 [音乐分析 API](docs/music-analysis-api.md)。

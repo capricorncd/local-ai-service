@@ -1,5 +1,7 @@
 # 统一文字转语音 API
 
+[音频 API 总览](API.md) · [完整接口与字段参考](API-REFERENCE.md)
+
 `POST /v1/tts/generate?wait=false`，使用现有 `Authorization: Bearer <API_KEY>`。
 `model` 可选 `qwen3-tts` / `breeze-tts2`，不传时仍为 Qwen，兼容已有调用。
 省略 `wait=false` 则等待结果；异步返回 202，轮询 `/v1/jobs/{id}`。

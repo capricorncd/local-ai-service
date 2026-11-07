@@ -1,5 +1,7 @@
 # 歌词识别与 Karaoke 时间数据 API
 
+[音频 API 总览](API.md) · [完整接口与字段参考](API-REFERENCE.md)
+
 音频应用新增「歌词对齐」板块。上传音频或视频，歌词留空时自动识别；填写歌词时先通过识别结果定位每行演唱区间，再在区间内对齐，减少长间奏与重复副歌错位。支持导入 UTF-8 TXT/LRC/Suno JSON，结果保存在任务记录，支持同步试听与 JSON、LRC、SRT、ASS 下载。当前不自动分离人声，密集伴奏可先使用人声分离；输入人声音轨必须保留原曲的前奏与静音长度。
 
 ## 运行环境
@@ -104,6 +106,8 @@ for file in job['result']['files']:
 - POST /v1/music/jobs/{job_id}/songs/{index}/lyric-translations：添加翻译，请求 {"language":"zh-CN","lyrics":"中文译文"}，成功返回 201 和新记录。
 - PUT /v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}：更新现有翻译，请求 {"lyrics":"修订后的译文"}。
 - DELETE /v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}：删除指定语言的翻译。
+
+删除是逻辑隐藏，返回 `{"deleted":true,"language":"zh-cn"}`，保留历史译文；重复删除返回 404，重新 POST 同语言可恢复为可见并写入新的译文。
 
 语言代码统一为小写连字符形式（例如 ZH_CN 保存为 zh-cn）。译文必填，最多 20000 字符，保留换行与段落标记。不存在、未完成或已删除的歌曲返回 404。
 

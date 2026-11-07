@@ -1,5 +1,7 @@
 # Image API
 
+[All applications](../../../API.md) · [Complete endpoint and field reference](API-REFERENCE.md)
+
 Region repair uploads native-resolution crops with context (multiple tiles for large selections), then uses the existing `/v1/images`, `/v1/jobs` and job-image endpoints with `mode: mask`. Native project canvases support up to 20 million pixels; inference requests retain the separate 2048-pixel / 2-megapixel limits. Optional project fields include `documentId` and layer `rotation`, `scaleY`, `blend`, editable `text`, `filters`, `maskSource` and `originalSource`; old projects use default behavior.
 
 Base URL: `http://127.0.0.1:19877`. Every `/v1/*` request requires `Authorization: Bearer <token>`. Read the token from the image app data directory's `api-token` file; do not use the audio app token. Tauri data directory on Windows: `%APPDATA%\studio.local-ai.image`. Browser development may use a separately chosen `--data-dir`.
@@ -78,3 +80,55 @@ Each layer has `id`, `name`, `source` (PNG/JPEG/WebP base64 data URL), original 
 Generated PNGs record the exact submitted model prompt (`generation_prompt`), original user prompt where provided (`original_prompt`), engine/model filenames, actual randomized seed, dimensions, steps, CFG, sampler/scheduler, LoRA file/strength/hash and references. `PUT /v1/jobs/{id}/metadata` accepts `asset_name`, `asset_type`, a nonempty Chinese `setting_description`, and optional `consistency_constraints` (one string per item). The description is confirmed against the actual image preview, not inferred from generation instructions. The operation preserves the original generation record, writes the description to both `ImageAssetMetadata.setting_description` and top-level `Description`, and mirrors the original prompt to `GenerationPrompt`. It backs up the original PNG under that job's `metadata-backups`, retains unrelated ComfyUI prompt/workflow, color and alpha chunks byte-for-byte, and verifies the pixel-data digest and metadata read-back. Download then returns these same updated bytes.
 
 If an image has no verified embedded original prompt, the metadata update records it as unavailable rather than using pending editor text. Canvas composition exports preserve source generation records in `generation_history`; their top-level original prompt remains unavailable. PNG is the verified Timeline-compatible format; JPEG exports retain XMP records without claiming identical Timeline reader support.
+
+## Response contracts and limits
+
+Generation always returns HTTP 202 with an ImageJob, without a `wait` parameter. Both job-list and job-detail endpoints use the same record shape:
+
+```json
+{
+  "id": "32-character-hex-id", "created": 0, "status": "queued",
+  "request": {"engine":"qwen_image21","mode":"text","prompt":"A mountain village"},
+  "error": null, "progress": 0, "file": null
+}
+```
+
+`request` contains the full normalized Generate model, including the actual seed; shortened above for readability. `created` is Unix seconds. `progress` is 0–100; use `status` to decide completion. `file` becomes a server-local PNG path on `completed`; clients download through `/v1/jobs/{id}/image`. This app does not use the audio app's result wrapper or `succeeded` status. Cancelling a terminal job returns it unchanged. Restarting marks interrupted jobs failed.
+
+`GET /v1/config` returns `{config,catalog,models,runtime_checks,runtime_ready}`. Send only the inner Config object to PUT, preserving existing fields. PUT is a full replacement; omitted fields revert to defaults. Its response uses the same wrapper as GET. `models` entries contain `{role,path,ready,error}`; readiness does not guarantee inference quality.
+
+| Operation | Limit / behavior |
+| --- | --- |
+| POST/PUT request body | 200 MiB overall, including embedded project images |
+| Reference image upload | 32 MiB per file; at most 20,000,000 pixels; invalid image/pixel limit returns 400, byte limit 413 |
+| Inference prompt | Nonblank, at most 12,000 characters; original_prompt at most 12,000; negative at most 4,000 |
+| References | At most 10; multi needs at least 2; mask modes need a nonblack mask matching reference 1 |
+| Job listing | Latest 100 records; no pagination parameters |
+| Recent snapshots | Latest 30, consecutive identical snapshots reuse their ID |
+| Project generation | Only visible and reference layers; at most 10; Qwen defaults, scaled inference dimensions |
+
+Snapshot POST returns `{id}`, GET list returns `{id,created,name,mode,prompt,layers}` summaries, and GET by ID restores the full Project. Project POST returns 201 `{id,name}`; PUT returns 200 `{id,name}`; listing returns `{id,name,updated}` entries; downloading returns a `.laimage` JSON attachment. Saving does not execute inference. Complete optional fields and limits are in the [reference](API-REFERENCE.md).
+
+## End-to-end example
+
+PowerShell 7, with an already configured runtime (change the Token path for standalone `--data-dir`):
+
+```powershell
+$base = 'http://127.0.0.1:19877'
+$token = (Get-Content "$env:APPDATA/studio.local-ai.image/api-token" -Raw).Trim()
+$auth = @{ Authorization = "Bearer $token" }
+$body = @{prompt='A watercolor mountain village at dawn'; width=1024; height=1024; seed=-1} | ConvertTo-Json
+$job = Invoke-RestMethod "$base/v1/jobs" -Method Post -Headers $auth -ContentType 'application/json' -Body $body
+$deadline = (Get-Date).AddMinutes(30)
+while ($job.status -in @('queued','running')) {
+    if ((Get-Date) -gt $deadline) { throw "Timed out; retain job ID $($job.id) for polling" }
+    Start-Sleep -Seconds 2
+    $job = Invoke-RestMethod "$base/v1/jobs/$($job.id)" -Headers $auth
+}
+if ($job.status -ne 'completed') { throw ($job | ConvertTo-Json -Depth 20) }
+Invoke-WebRequest "$base/v1/jobs/$($job.id)/image" -Headers $auth -OutFile './result.png'
+$ref = Invoke-RestMethod "$base/v1/jobs/$($job.id)/reference" -Method Post -Headers $auth
+# To edit the result, submit mode='fidelity' and references=@($ref.id).
+```
+
+Errors usually use `{detail: ...}`: 401 wrong/missing Token; 404 missing resource/result; 409 runtime/model/LoRA unavailable or result not ready; 413 byte limit; 422 schema/cross-field validation; 500 metadata write failure. Failed inference is persisted in ImageJob.error and normally read with HTTP 200. See [shared error handling](../../../API.md) for Range and CORS behavior.

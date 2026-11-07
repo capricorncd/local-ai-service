@@ -1,5 +1,7 @@
 # 剧本与分镜 Agent API
 
+[全部应用](../../../API.md) · [完整接口与字段参考](API-REFERENCE.md) · [MV 交接](MV-API.md) · [手机网关](MOBILE-API.md)
+
 默认地址 `http://127.0.0.1:19878`，仅监听本机。`/docs` 是交互式文档，`/openapi.json` 提供字段 schema。业务接口必须带 `Authorization: Bearer <token>`。
 
 桌面应用与开发服务使用同一数据目录，Token 在应用根目录 `data/story/api-token`。这是剧本应用自己的 Token，不是图片或音频应用的 Token。不要将 Token 放入 URL、项目文件或提示词。
@@ -155,3 +157,51 @@ print(response.json()['ids'])
 移动网关（默认 19879）单独鉴权。扫描 URL 的 fragment 后，手机以 `POST /pair/claim` 提交 `code` 和 `name`，得到请求 ID 与私密轮询 secret；`POST /pair/{id}/poll` 携带 secret，电脑确认后获得设备 Token。该 Token 仅存哈希于电脑 SQLite，90 天后过期，不能用于桌面 API。
 
 移动 Bearer Token 可读取 `/v1/session`、`/v1/projects`、`/v1/projects/{id}`、项目媒体和历史版本；`PUT /v1/projects/{id}` 使用完整 Project 和最近读取的 revision 保存，版本过期返回 409，并通过 Store.save 生成历史。其他桌面功能不在移动网关注册。
+
+## 设置与模型发现
+
+`GET /v1/settings` 返回完整 Settings；`PUT /v1/settings` 整体保存，返回 `{"ok":true}`。先读取再修改并写回，避免省略字段恢复默认值。provider 支持 ollama/openai；agent_url/model/api_key 为文字服务配置，image_url/image_token 和 audio_url/audio_token 分别对应两个本机服务。配置中包含凭据，勿写入项目或日志。
+
+`GET /v1/agent/models` 根据当前 provider 请求 Ollama `/api/tags` 或 OpenAI 兼容 `/models`，统一返回 `{"models":["模型名称"]}`；连接失败/超时为 502。发现结果不会自动保存为当前模型。完整 Settings 默认值与范围见接口参考。
+
+## 提示词预览与图片任务
+
+`POST /v1/projects/{id}/generation-preview` 和 `/generate` 接收同一个 GenerateRequest：
+
+```json
+{"kind":"shot","target_id":"真实分镜ID","prompt":"本次补充要求","revision":12}
+```
+
+preview 仅支持 shot/board。board 的 target_id 是话 ID，并传 shot_ids 数组（最多 9 项，须有匹配镜头）。响应 `{prompt,prefix,mode,references,warnings,revision}`；references 是实际引用的资产和用途，prefix 是图片服务模式前缀。预览不生成图片、不增加项目 revision。
+
+检查 warnings、引用和实际提示词后，向 `/generate` 提交同样参数。可选 prompt_override（1..20000 字符）替换编译后的正文，保留引用计划；仅在 shot/board 生成时使用。可选 revision 不是最新版本时返回 409；项目变化应重新预览。图片服务实际 prompt 上限为 12000 字符，合并后的正文（包括资产描述）仍须满足下游限制，不能仅按剧本请求模型上限判断。
+
+asset 生成的 target_id 是资产 ID，以资产描述和约束编译提示词，不支持该预览接口。这些端点生成图片；Timeline 视频采样由导出后的工作流进行。
+
+提交 generate/speech 为 HTTP 200 StoryJob，表示已登记远程任务；没有 wait 参数。典型字段如下，不同 kind 有额外字段：
+
+```json
+{
+  "id":"本地任务ID", "remote_id":"下游任务ID",
+  "base":"http://127.0.0.1:19877", "kind":"shot",
+  "target_id":"镜头ID", "status":"queued", "path":""
+}
+```
+
+`GET /jobs` 只列举本地记录；必须轮询 `GET /jobs/{jid}` 才会刷新远程状态并在完成后下载媒体。音频 succeeded 在这里统一为 completed，其余可能 queued/running/failed/cancelled；下游错误/进度记录在 error/progress。网络错误为 502，不应通过重交创建重复任务。
+
+完成且 path 非空后，读取项目最新 revision，再 POST `/jobs/{jid}/apply`，JSON `{"revision":12}`。成功返回新 Project 并保存历史。asset 写回 image；shot 加入候选 images 并设为当前图；speech 写回 audio/audio_text/audio_duration。语音检查对白和 speaker 是否变化，变化则 409。board 是整张总览图，只可下载查看，apply 返回 422。原素材和历史保留。
+
+`POST /jobs/{jid}/cancel` 无请求体，向对应服务取消并返回 StoryJob；终态原样返回。任务列表没有分页参数。
+
+## 上传、历史与事务约定
+
+主服务 POST/PUT/PATCH 总请求体上限 100 MiB。剧本文本上传另限 2,000,000 字节；媒体图片最多 40,000,000 像素；MV 音频最多 95 MiB；手机写入最多 20 MiB。multipart 也计入总请求体。
+
+媒体上传返回 `{path,metadata,name,metadata_status,warning}`；path 为 `media/文件名`。读取 `/media/{name}` 时只传文件名。支持 PNG/JPG/JPEG/WebP/WAV/MP3/OGG/FLAC/M4A，不能传任意服务器路径。
+
+历史列表每项 `{id,revision,reason,updated,name}`，例如 id=`00000003`、revision=3；历史路径 version 使用该 id。快照为 `{reason,project}`；恢复请求体 revision 则是当前项目的整数版本，不能与历史路径标识混用。
+
+事务 create/update 的 data 字段见 Chapter/Episode/Shot/Asset。create ID 由服务生成；parent_id 用于 episode 的章或 shot 的话；返回 ids 按操作顺序对应。project 只允许 update name/width/height/fps/style。删除仍被引用的资产返回 409，应同一事务先更新引用再删除；删除通过 transactions，没有单独 DELETE 实体端点。
+
+错误通常为 `{detail: ...}`：401 鉴权失败；404 目标/文件不存在；409 版本/状态冲突；413 过大；422 输入/引用不合法；502 下游网络失败；500 本地处理失败。detail 可能是对象，事务版本冲突含 current_revision。冲突后读取并合并，不能只替换 revision 重交过期完整项目。

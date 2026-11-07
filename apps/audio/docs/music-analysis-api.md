@@ -1,5 +1,7 @@
 # 音乐自动分析与可校正时间轴 API
 
+[音频 API 总览](API.md) · [完整接口与字段参考](API-REFERENCE.md)
+
 歌曲列表的“自动分析”和左侧“音乐分析”页面共用这些接口。所有业务接口均使用现有的 `Authorization: Bearer <API_KEY>`，不需要桌面专用 `X-Desktop-Key`。默认本机服务地址 `http://127.0.0.1:19876`，实际地址及 Key 在 App 的“API 接入”中查看。OpenAPI 为 `/openapi.json`，交互文档为 `/docs`。
 
 ## 接口

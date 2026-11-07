@@ -1,5 +1,7 @@
 # 本地 AI 图片编辑
 
+[图片 API 与完整接口参考](docs/API.md)
+
 [English](README.md) · [API 文档](docs/API.md)
 
 ## 对话模式

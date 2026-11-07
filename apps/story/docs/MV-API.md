@@ -1,5 +1,7 @@
 # 歌曲 → MV 制作计划
 
+[剧本 API](API.md) · [完整字段参考](API-REFERENCE.md) · [音频 API](../../audio/docs/API.md)
+
 先启动剧本分镜管理 APP，在 Suno 歌曲列表点击「加入 MV 制作计划」，选择已有项目并填写剧本名。服务在该项目的「MV 制作计划」章节添加一话，正文包含原歌词和已有风格提示词；原始歌曲资料另保存在 `episode.mv`，与后续剧本编辑分开。
 
 也可以从音频 APP 的歌曲菜单「发送到分镜管理」交接真实音频、歌词、风格提示词及已经生成或手动校正的 Karaoke 数据。缺少 Karaoke 时可先对齐或明确选择继续发送；关闭对齐窗口取消本次待发送，不取消已提交的歌词任务。后续制作在剧本应用内操作，进度仍为**手动登记**。
@@ -8,11 +10,28 @@
 
 ## 音频 APP 发送与覆盖版本
 
-音频服务提供 `GET /v1/music/jobs/{job_id}/songs/{index}/story` 预检：返回可选项目、该歌曲已有计划和 `karaoke_ready`。歌曲必须成功完成且本地音频存在。导入的 Suno 歌曲沿用原 `source_key`，可识别此前从 Suno Library 直接加入的计划；原生歌曲以任务 ID 和音轨序号关联。
+音频服务提供 `GET /v1/music/jobs/{job_id}/songs/{index}/story` 预检：返回 `{projects,plans,karaoke_ready,title}`。歌曲必须成功完成且本地音频存在。历史 `import_source=suno-library` 歌曲沿用 `source_key` 识别此前 Suno 计划；其他歌曲（包括当前 `/v1/music/imports` 创建的 local-files 导入）使用 source=audio、任务 ID 和音轨序号关联，不能仅凭文件来自 Suno 就认定沿用旧计划。
 
 `POST` 同一路径提交 `{project_id,title,transfer_id,allow_without_karaoke,overwrite,expected_revision}`。`transfer_id` 为一次发送意图的 UUID；网络重试复用同一个标识，避免增加重复版本。没有 Karaoke 且未明确允许跳过时返回 409 `karaoke_missing`。已发送却未确认覆盖时返回 409 `already_sent`；分镜项目 revision 已变化时返回 409 `revision_conflict`，需重新确认。
 
-音频后端使用分镜接口 `POST /v1/projects/{project_id}/mv/transfers`，以 multipart 的 `payload` JSON 和 `file` 音频上传；凭据不发送给浏览器。当前支持 WAV、MP3、FLAC、OGG、M4A，最大 95 MB。收到的文件复制进项目 media 目录，原音频不修改。
+音频后端使用分镜接口 `POST /v1/projects/{project_id}/mv/transfers`，以 multipart 的 `payload` JSON 和 `file` 音频上传；凭据不发送给浏览器。当前支持 WAV、MP3、FLAC、OGG、M4A，最大 95 MiB。收到的文件复制进项目 media 目录，原音频不修改。
+
+两端发送接口成功均返回 HTTP 200 `{created,overwritten,plan}`；同一 transfer_id、同一内容重试追加 `replayed:true` 且不新增版本。相同 transfer_id 不同内容返回 409。这里不同于无音频 `/mv/plans` 首次创建的 HTTP 201，响应也不包含完整 project，需要再读取项目。
+
+直接调用分镜 transfers 时，payload 是 JSON 编码的**字符串表单字段**，其模型为 [AudioTransfer](API-REFERENCE.md#model-audiotransfer)。最小完整示例：
+
+```json
+{
+  "source":"audio", "song_key":"任务ID:0", "song_title":"原歌名",
+  "title":"MV 剧本名", "source_job_id":"任务ID", "source_audio_index":0,
+  "transfer_id":"11111111-1111-4111-8111-111111111111",
+  "lyrics":"第一行\n第二行", "style_prompt":"cinematic pop",
+  "duration_ms":90000, "instrumental":false, "karaoke":null,
+  "overwrite":false
+}
+```
+
+首次发送生成自己的 transfer_id，网络重试复用；file 必须另外上传完整音频，不是本地路径字符串。覆盖已有计划时传 `overwrite:true` 与最新整数 `expected_revision`。source 支持 audio/suno，song_key 1..500 字符，source_job_id 1..200 字符，source_audio_index≥0；duration_ms 0..3600000。karaoke 非 null 时须含有效 duration_ms 和 lines，各行及 words 含 text、start_ms/end_ms，时间为音轨范围内的整数毫秒或 null、结束晚于开始，JSON 编码最多 2,000,000 字符。完整必填项和长度见模型参考。
 
 首次接收创建 MV 计划；确认重发在原计划写入新的 `import_version`，更新音频、歌词、提示词和初始剧本正文，项目历史保留旧正文及旧音频路径。已有分镜保留以供检查，制作进度重置；附带 Karaoke 时歌词阶段标为待确认。项目普通自动保存不会覆盖手动登记进度。
 
@@ -42,7 +61,7 @@
 
 ## 查询进度
 
-`GET /v1/mv/plans` 查询全部歌曲的关联计划；可用 `?song_key=...` 精确筛选。返回 `{plans:[...]}`。无法读取的旧项目通过可选的 `unavailable_projects` 返回 ID，不阻断其他项目。
+`GET /v1/mv/plans` 查询全部歌曲的关联计划；可用 `?song_key=...`、`source=suno` 或 `source=audio` 精确筛选。返回 `{plans:[...]}`。无法读取的旧项目通过可选的 `unavailable_projects` 返回 ID，不阻断其他项目。
 
 阶段顺序：`lyrics`（歌词对齐）、`script`（剧本设计）、`storyboard`（分镜设计）、`assets`（设定图）、`images`（分镜图）、`review`（最终确认）、`export`（工程导出）。状态为 `pending`、`in_progress`、`needs_review`、`completed`、`failed`。百分比为手动登记已完成阶段数 / 7；有进行中、待确认或失败阶段时优先显示其状态，否则显示第一个未完成阶段。
 
@@ -57,6 +76,8 @@
 返回 `{project:{...},plan:{...}}`。版本过期返回 409，必须重新读取后再提交；每次登记写入项目历史。普通项目保存、Agent 事务不会覆盖现有进度，也不能更改歌曲关联的来源和 ID。
 
 ## Suno 代理接口
+
+以下是相邻 Suno 应用的代理协议，不是本仓库三个服务注册的路由；部署时以该应用实现为准。
 
 - `GET /api/mv/projects`：可选项目列表。
 - `POST /api/mv/plans`：`{key,project_id,title}`，歌词和风格从服务器本地歌曲记录读取，不接受客户端伪造的歌词资料。

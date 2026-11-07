@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+[全部应用 API 文档](API.md)：鉴权、完整接口与字段参考、调用示例和文档一致性检查。
+
 - [音频应用](apps/audio/README.zh-CN.md)：本地音乐与音效生成、文字转语音、音色转换、音频编辑、降噪和人声分离。
 - [图片应用](apps/image/README.zh-CN.md)：图层编辑、遮罩、工程导入导出和本地 Qwen Image 2.1 推理。
 - [图片 API](apps/image/docs/API.md)：上传、生成／编辑、工程及任务管理。

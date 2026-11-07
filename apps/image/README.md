@@ -1,5 +1,7 @@
 # Local AI Image
 
+[Image API guide and complete reference](docs/API.md)
+
 [中文文档](README.zh-CN.md) · [HTTP API](docs/API.md)
 
 ## Conversation mode

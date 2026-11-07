@@ -1,5 +1,7 @@
 # Local AI Service
 
+[Audio API guide and complete reference](docs/API.md)
+
 English | [中文文档](README.zh-CN.md)
 
 The song menu can send audio, lyrics, style prompts and Karaoke data to the Story app. Missing Karaoke requires explicit alignment or a bypass; closing the alignment dialog discards the pending send. Resending requires confirmation and creates a new version with the previous script and audio retained in project history. Existing shots remain for review and production progress resets. See the [MV API](../story/docs/MV-API.md). Cards show duration as `mm:ss.milliseconds`; creation times remain in details. Download follows vocal separation, and Open Folder stays in its existing menu position.

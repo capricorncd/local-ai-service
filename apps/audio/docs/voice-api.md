@@ -1,5 +1,7 @@
 # 文字转语音与音色转换
 
+[音频 API 总览](API.md) · [完整接口与字段参考](API-REFERENCE.md)
+
 两个服务均在 APP 内隔离运行，启动时只检查配置；推理进入统一串行队列，任务完成后释放模型。所有下列接口需要 `Authorization: Bearer <API_KEY>`。默认等待结果，`?wait=false` 返回 202 和任务 ID，使用 `GET /v1/jobs/{id}` 查询；结果中的 `files[].url` 可下载 WAV，仍需认证。异步结果在 `result.files`。
 
 ## 预设音色

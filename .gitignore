@@ -158,6 +158,13 @@ htmlcov/
 runtimes/
 data/
 
+# Runtime credentials and databases, including custom data directories
+api-token
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
 # Desktop build outputs and generated Tauri schemas
 **/src-tauri/target/
 **/src-tauri/gen/
@@ -197,5 +204,8 @@ Desktop.ini
 /AGENTS.md
 
 # Temporary test output
-/apps/audio/.test-tmp-*/
+/.test-tmp-*/
+/apps/*/.test-tmp-*/
+/.api-tests-*/
+/.api-docs-*/
 /.write-probe.txt

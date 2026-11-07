@@ -2,6 +2,8 @@
 
 [中文文档](README.zh-CN.md)
 
+[API documentation for all applications](API.md): authentication, complete endpoint/field references, examples and documentation checks.
+
 - [Audio application](apps/audio/README.md): local music and sound effect generation, text-to-speech, voice conversion, audio editing, denoising and vocal separation.
 - [Image application](apps/image/README.md): layer editor, masks, portable projects and local Qwen Image 2.1 inference.
 - [Image HTTP API](apps/image/docs/API.md): upload, generate/edit, projects and task management.
