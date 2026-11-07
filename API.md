@@ -11,7 +11,7 @@
 
 ## 连接与鉴权
 
-三个主服务仅绑定 `127.0.0.1`，提供无需认证的 `GET /health`、交互文档 `/docs`、ReDoc `/redoc` 和机器可读 `/openapi.json`。手机网关默认关闭，开启后绑定局域网，单独使用设备 Token，不开放这些文档地址或 `/health`。
+三个主服务默认绑定 `127.0.0.1`，提供无需认证的 `GET /health`、交互文档 `/docs`、ReDoc `/redoc` 和机器可读 `/openapi.json`。可按下文显式启用局域网访问。手机网关默认关闭，开启后绑定局域网，单独使用设备 Token，不开放这些文档地址或 `/health`。
 
 业务请求使用 `Authorization: Bearer <token>`；JSON 请求另加 `Content-Type: application/json`。multipart 交给 HTTP 客户端生成 boundary。GET 查询参数、POST 查询参数（例如 `wait`）、JSON 字段和 multipart 表单字段不可互相替代。工作区名称、语言和文件名等动态路径段要 URL 编码。
 
@@ -24,6 +24,46 @@
 传入 `--data-dir` 后以该目录中的 `api-token` 为准；音频桌面启动器的数据目录覆盖也以实际启动配置为准。Token 文件由服务首次启动创建。不要把 Token 放入 URL、项目文件、提示词或版本库。
 
 例外：音频 `GET /v1/playback/{ticket}` 通过短期文件票据访问；`/internal/*` 仅供音频桌面应用，需要 `X-Desktop-Key`。内部接口未在公共 OpenAPI 发布，在离线参考中单独注明，不应作为通用第三方 API。手机配对另见网关指南。
+
+## 局域网访问
+
+三个服务支持 `--host`，默认 `127.0.0.1`；设置为 `0.0.0.0` 后监听所有 IPv4 网卡。环境变量 `LOCAL_AI_HOST` 提供默认值，命令行参数优先。端口和 API Key 保持原配置。
+
+桌面版启动器继承环境变量。先正常退出目标应用，再在项目根目录的 PowerShell 中启动对应程序，例如音频应用：
+
+```powershell
+$env:LOCAL_AI_HOST = '0.0.0.0'
+& .\Local-AI-Service.exe
+```
+
+图片和剧本分别启动 `Local-AI-Image.exe`、`Local-AI-Story.exe`。必须从设置变量的这个终端启动；已运行的进程不会自动改变监听地址。启动器会继承这些变量，但实际加载的后端也须更新：从项目目录加载脚本时可直接使用；若打包版优先加载资源目录中的旧后端，须重新构建或更新该版本的后端资源。移除环境变量并重启可恢复默认本机监听。
+
+单独启动 API 时，使用该应用原有 Python 环境和数据目录，追加参数即可；不要与桌面版重复占用同一端口或同时打开同一数据目录：
+
+```powershell
+# 以下 python.exe 需替换为对应应用原本使用的 Python
+python.exe apps/audio/server/run.py --host 0.0.0.0 --port 19876 --data-dir "$env:APPDATA/studio.local-ai.manager"
+python.exe apps/image/server/run.py --host 0.0.0.0 --port 19877 --data-dir "$env:APPDATA/studio.local-ai.image"
+python.exe apps/story/server/run.py --host 0.0.0.0 --port 19878 --data-dir data/story
+# 剧本启动脚本也支持显式地址
+# .\apps\story\scripts\start.ps1 -BindAddress 0.0.0.0
+```
+
+客户端使用服务器电脑的实际局域网 IPv4 地址，例如 `http://192.168.1.10:19876`；不能使用客户端自己的 `127.0.0.1`，也不把 `0.0.0.0` 当作访问地址。先在客户端执行 `Test-NetConnection 192.168.1.10 -Port 19876`，再访问 `/health`。若 TCP 不通，检查服务器监听地址、Windows 防火墙、两台电脑所在网络及路由器的客户端隔离。若返回 401，检查对应应用的 Bearer Key。
+
+Windows 防火墙需要放行时，在服务器管理员 PowerShell 中按实际开放的端口建立规则（示例为全部三个服务，仅私人网络和本地子网）：
+
+```powershell
+New-NetFirewallRule -DisplayName 'Local AI APIs (LAN)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 19876,19877,19878 -Profile Private -RemoteAddress LocalSubnet
+```
+
+Python、curl、PowerShell 等客户端不受浏览器 CORS 限制。自建网页跨域调用时，使用可重复的 `--cors-origin http://客户端网页地址:端口`，或在启动服务前设置逗号分隔的环境变量；填写网页的来源，不是 API 地址，也不含路径：
+
+```powershell
+$env:LOCAL_AI_CORS_ORIGINS = 'http://192.168.1.20:3000,http://192.168.1.20:5173'
+```
+
+这会追加允许的来源，保留原桌面与本机开发来源，业务请求仍需 Bearer Key。主服务的局域网访问和剧本手机网关是独立配置；应用间已有的本机集成地址限制不变。
 
 ## 请求完成与任务完成
 

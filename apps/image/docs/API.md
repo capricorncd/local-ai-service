@@ -6,7 +6,7 @@ Region repair uploads native-resolution crops with context (multiple tiles for l
 
 Base URL: `http://127.0.0.1:19877`. Every `/v1/*` request requires `Authorization: Bearer <token>`. Read the token from the image app data directory's `api-token` file; do not use the audio app token. Tauri data directory on Windows: `%APPDATA%\studio.local-ai.image`. Browser development may use a separately chosen `--data-dir`.
 
-Interactive schema: `/docs`; machine-readable schema: `/openapi.json`. Bind is loopback only. Requests are limited to 200 MB. The API never accepts a caller-selected output path.
+Interactive schema: `/docs`; machine-readable schema: `/openapi.json`. Bind defaults to loopback. Use `--host 0.0.0.0` or `LOCAL_AI_HOST=0.0.0.0` for opt-in LAN access; see [LAN, CORS and firewall configuration](../../../API.md#局域网访问). Requests are limited to 200 MB. The API never accepts a caller-selected output path.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

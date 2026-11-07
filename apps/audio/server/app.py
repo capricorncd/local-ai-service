@@ -26,7 +26,7 @@ from .models import MusicTranscribeRequest, MusicAudioReferenceRequest, MusicSep
 from .breeze_download import BreezeDownload
 from .breeze_worker import check_breeze
 
-def create_app(home: Path | None = None, token: str | None = None):
+def create_app(home: Path | None = None, token: str | None = None, cors_origins: list[str] | None = None):
     home = home or Path(os.environ.get('LOCAL_AI_DATA', str(Path(__file__).resolve().parents[1] / 'data')))
     manager = Manager(home)
     breeze_download = BreezeDownload(ROOT / "runtimes/models/Breeze-TTS-2")
@@ -45,7 +45,7 @@ def create_app(home: Path | None = None, token: str | None = None):
 
     app = FastAPI(title='Local AI Service', version='0.1.0', lifespan=lifespan, description='本地音频 AI 服务。所有业务接口使用 Bearer API Key；模型按任务加载并释放。')
     app.state.manager = manager
-    app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:1420', 'http://localhost:1420', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost'], allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allow_headers=['Authorization', 'Content-Type', 'X-Desktop-Key'])
+    app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:1420', 'http://localhost:1420', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost', *(cors_origins or [])], allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allow_headers=['Authorization', 'Content-Type', 'X-Desktop-Key'])
     bearer = HTTPBearer(auto_error=False)
 
     def auth(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):

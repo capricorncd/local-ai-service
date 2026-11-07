@@ -23,7 +23,7 @@ from model_catalog import discover
 
 Image.MAX_IMAGE_PIXELS = 20_000_000
 
-def create_app(home: Path):
+def create_app(home: Path, cors_origins: list[str] | None = None):
     home.mkdir(parents=True, exist_ok=True)
     uploads, outputs = home / 'uploads', home / 'outputs'
     uploads.mkdir(exist_ok=True)
@@ -125,7 +125,7 @@ def create_app(home: Path):
         pool.shutdown(wait=True, cancel_futures=True)
 
     app = FastAPI(title='Local AI Image', lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:1421', 'http://localhost:1421', 'http://tauri.localhost', 'tauri://localhost'], allow_methods=['GET','POST','PUT'], allow_headers=['Authorization','Content-Type'])
+    app.add_middleware(CORSMiddleware, allow_origins=['http://127.0.0.1:1421', 'http://localhost:1421', 'http://tauri.localhost', 'tauri://localhost', *(cors_origins or [])], allow_methods=['GET','POST','PUT'], allow_headers=['Authorization','Content-Type'])
 
     def auth(authorization: str = Header(default='')):
         if not secrets.compare_digest(authorization, f'Bearer {token}'):

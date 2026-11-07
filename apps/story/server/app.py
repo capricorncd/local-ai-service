@@ -52,7 +52,7 @@ class SpeechRequest(BaseModel):
     use_reference: bool = True
 
 
-def create_app(home: Path):
+def create_app(home: Path, cors_origins: list[str] | None = None):
     store = Store(home)
     token_file = home / 'api-token'
     if not token_file.exists(): token_file.write_text(secrets.token_urlsafe(32))
@@ -84,7 +84,7 @@ def create_app(home: Path):
             logger.warning('Story request: %s %s -> %s (%.0f ms)', request.method, request.url.path, response.status_code, (time.monotonic()-started)*1000)
         return response
 
-    app.add_middleware(CORSMiddleware,allow_origins=['http://127.0.0.1:1422','http://localhost:1422','http://tauri.localhost','tauri://localhost'],allow_methods=['GET','POST','PUT','PATCH'],allow_headers=['Authorization','Content-Type'])
+    app.add_middleware(CORSMiddleware,allow_origins=['http://127.0.0.1:1422','http://localhost:1422','http://tauri.localhost','tauri://localhost', *(cors_origins or [])],allow_methods=['GET','POST','PUT','PATCH'],allow_headers=['Authorization','Content-Type'])
 
     def auth(authorization: str=Header(default='')):
         if not secrets.compare_digest(authorization,f'Bearer {token}'): raise HTTPException(401,'认证失败，请填写剧本服务 Token')

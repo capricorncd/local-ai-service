@@ -2,7 +2,7 @@
 
 [全部应用](../../../API.md) · [完整接口与字段参考](API-REFERENCE.md) · [MV 交接](MV-API.md) · [手机网关](MOBILE-API.md)
 
-默认地址 `http://127.0.0.1:19878`，仅监听本机。`/docs` 是交互式文档，`/openapi.json` 提供字段 schema。业务接口必须带 `Authorization: Bearer <token>`。
+默认地址 `http://127.0.0.1:19878`，默认仅监听本机。`/docs` 是交互式文档，`/openapi.json` 提供字段 schema。业务接口必须带 `Authorization: Bearer <token>`。局域网调用可通过 `--host 0.0.0.0` 或 `LOCAL_AI_HOST=0.0.0.0` 启用，见[监听地址、跨域与防火墙配置](../../../API.md#局域网访问)。
 
 桌面应用与开发服务使用同一数据目录，Token 在应用根目录 `data/story/api-token`。这是剧本应用自己的 Token，不是图片或音频应用的 Token。不要将 Token 放入 URL、项目文件或提示词。
 
