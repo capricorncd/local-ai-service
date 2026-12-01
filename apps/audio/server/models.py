@@ -1,8 +1,8 @@
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 import sys
 import os
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, StringConstraints, model_validator
 
 ROOT = Path(os.environ.get('LOCAL_AI_ROOT', str(Path(__file__).resolve().parents[1])))
 INSTRUMENTAL_STYLE = 'Instrumental only, no vocals, no singing, no spoken words, no humming, no choir'
@@ -326,6 +326,7 @@ class SongMetadata(StrictModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=120)
     group: str = Field('', max_length=60)
+    notes: Annotated[str, StringConstraints(strip_whitespace=False)] | None = None
 
 
 class MusicTranscribeRequest(StrictModel):

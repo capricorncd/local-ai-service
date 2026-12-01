@@ -1,11 +1,13 @@
 import asyncio
 from copy import deepcopy
 from datetime import datetime
+import json
 import wave
 
 from fastapi.testclient import TestClient
 import pytest
 
+from server import core
 from server.app import create_app
 
 
@@ -39,7 +41,7 @@ def test_import_api_preserves_metadata_audio_translation_and_skips_existing(tmp_
     report = response.json()
     assert report['added'] == 1
     song = client.get('/v1/music/imports').json()[0]
-    assert song['song_metadata']['0'] == {'title': 'Test song', 'group': 'Album'}
+    assert song['song_metadata']['0'] == {'title': 'Test song', 'group': 'Album', 'notes': ''}
     assert song['request']['lyrics'] == '啊，喔，鹅'
     assert song['request']['style'] == 'Acoustic'
     assert song['created'] == datetime.fromisoformat(data['songs'][0]['created_at']).timestamp()
@@ -64,6 +66,32 @@ def test_import_api_preserves_metadata_audio_translation_and_skips_existing(tmp_
     retry = client.post('/v1/music/imports', json=data).json()
     assert retry['songs'][0]['status'] == 'deleted' and retry['added'] == 0
     assert client.get('/v1/music/imports').json() == []
+
+
+def test_imported_audio_uses_relocated_directory_for_playback(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, 'ROOT', tmp_path)
+    payload = source(tmp_path)
+    _, client = client_for(tmp_path)
+    response = client.post('/v1/music/imports', json=payload)
+    assert response.status_code == 200, response.text
+    song_id = response.json()['songs'][0]['id']
+    old = tmp_path / 'media'
+    new = old.rename(tmp_path / '移动后')
+    settings = tmp_path / 'data'
+    settings.mkdir()
+    (settings / 'audio-import-roots.json').write_text(json.dumps({str(old): str(new)}), 'utf-8')
+
+    _, client = client_for(tmp_path)
+    imported = client.get('/v1/music/imports').json()[0]
+    assert imported['id'] == song_id
+    assert imported['request']['source_root'] == str(new)
+    assert [item['path'] for item in imported['request']['source_files']] == ['test.wav', 'lyrics.txt']
+    assert imported['result']['files'][0]['path'] == str(new / 'test.wav')
+
+    playback = client.post('/v1/playback', json={'source': imported['result']['files'][0]['url']})
+    assert playback.status_code == 200, playback.text
+    audio = client.get(playback.json()['url'], headers={'Range': 'bytes=0-3'})
+    assert audio.status_code == 206 and audio.content == b'RIFF'
 
 
 @pytest.mark.parametrize('fault', ['escape', 'absolute', 'missing', 'not_audio', 'attachment', 'duplicate', 'naive_time'])

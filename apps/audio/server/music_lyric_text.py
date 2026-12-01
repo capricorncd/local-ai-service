@@ -1,0 +1,93 @@
+"""Platform-independent, conflict-checked edits to saved song lyric text."""
+import hashlib
+import json
+import re
+import time
+from fastapi import HTTPException
+from pydantic import Field
+from .core import connect
+from .models import StrictModel
+
+
+def digest(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+class LyricTextEdit(StrictModel):
+    lyrics: str = Field(min_length=1, max_length=20000)
+    expected_lyrics_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    apply_to_all_recordings: bool = False
+
+
+def same_structure(before, after):
+    old, new = before.split('\n'), after.split('\n')
+    if len(old) != len(new):
+        return False
+    for a, b in zip(old, new):
+        if not a.strip() or a.lstrip().startswith('['):
+            if a != b:
+                return False
+        elif not b.strip() or re.findall(r'\[[^\]]*\]', a) != re.findall(r'\[[^\]]*\]', b):
+            return False
+    return True
+
+
+def register_lyric_text(app, manager, secured):
+    route = '/v1/music/jobs/{job_id}/songs/{index}/lyrics/text'
+
+    def require_song(db, job_id, index):
+        row = db.execute("SELECT * FROM jobs WHERE id=? AND service='music' AND status='succeeded'", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, '歌曲不存在或尚未完成')
+        if db.execute('SELECT 1 FROM music_trash WHERE job_id=?', (job_id,)).fetchone() or db.execute(
+            'SELECT 1 FROM music_song_trash WHERE job_id=? AND song_index=?', (job_id, index)
+        ).fetchone():
+            raise HTTPException(404, '歌曲已删除')
+        result = json.loads(row['result'] or '{}')
+        files = result.get('files') or []
+        if index < 0 or index >= len(files):
+            raise HTTPException(404, '歌曲不存在')
+        return row
+
+    @app.get(route, dependencies=secured, tags=['Music lyric text'])
+    def get_text(job_id: str, index: int):
+        with connect(manager.db_path) as db:
+            row = require_song(db, job_id, index)
+            lyrics = json.loads(row['request']).get('lyrics') or ''
+            return {'lyrics': lyrics, 'sha256': digest(lyrics)}
+
+    @app.put(route, dependencies=secured, tags=['Music lyric text'])
+    async def edit_text(job_id: str, index: int, edit: LyricTextEdit):
+        if not edit.lyrics.strip():
+            raise HTTPException(422, '歌词不能为空')
+        async with manager.control_lock:
+            with connect(manager.db_path) as db:
+                db.execute('BEGIN IMMEDIATE')
+                row = require_song(db, job_id, index)
+                files = json.loads(row['result'] or '{}').get('files') or []
+                if len(files) > 1 and not edit.apply_to_all_recordings:
+                    raise HTTPException(409, '该任务的多个录音共享歌词，请明确整组修改范围')
+                # The request stores shared lyric text. An explicitly scoped
+                # edit from a visible recording never changes trash state.
+                request = json.loads(row['request'])
+                old = request.get('lyrics') or ''
+                if digest(old) != edit.expected_lyrics_sha256:
+                    raise HTTPException(409, '歌词已改变，请重新读取后再修改')
+                if not same_structure(old, edit.lyrics):
+                    raise HTTPException(422, '此接口仅修改歌词用字，须保留行数、空行和段落标签')
+                if old == edit.lyrics:
+                    return {'changed': False, 'sha256': digest(old), 'lyrics': old, 'timing_unchanged': True}
+                db.execute('''CREATE TABLE IF NOT EXISTS music_lyric_text_revisions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, song_index INTEGER NOT NULL,
+                    before_lyrics TEXT NOT NULL, after_lyrics TEXT NOT NULL,
+                    before_sha256 TEXT NOT NULL, after_sha256 TEXT NOT NULL, created REAL NOT NULL)''')
+                now = time.time()
+                revision = db.execute('''INSERT INTO music_lyric_text_revisions
+                    (job_id,song_index,before_lyrics,after_lyrics,before_sha256,after_sha256,created)
+                    VALUES (?,?,?,?,?,?,?)''',
+                    (job_id, index, old, edit.lyrics, digest(old), digest(edit.lyrics), now)).lastrowid
+                request['lyrics'] = edit.lyrics
+                db.execute('UPDATE jobs SET request=?,updated=? WHERE id=?',
+                           (json.dumps(request, ensure_ascii=False), now, job_id))
+                return {'changed': True, 'revision_id': revision, 'sha256': digest(edit.lyrics),
+                        'lyrics': edit.lyrics, 'timing_unchanged': True}

@@ -136,10 +136,14 @@ def import_music(manager, payload):
                 db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,NULL)',
                            (job_id, 'music', 'succeeded', song.created_at.timestamp(), now,
                             json.dumps(request, ensure_ascii=False), json.dumps(result, ensure_ascii=False)))
-                db.execute('INSERT INTO music_metadata VALUES (?,?,?,?)', (job_id, 0, song.title, song.workspace))
+                db.execute('INSERT INTO music_metadata (job_id,song_index,title,group_name) VALUES (?,?,?,?)', (job_id, 0, song.title, song.workspace))
                 if song.workspace:
                     db.execute('INSERT OR IGNORE INTO music_workspaces (name, created) VALUES (?,?)', (song.workspace, now))
                 outcomes.append(dict(source_key=song.source_key, id=job_id, status='added'))
+            from .music_languages import seed_languages
+            seed_languages(db)
+            from .music_workspace_dates import sync_workspace_updates
+            sync_workspace_updates(db)
     return dict(added=len(ready), skipped=len(payload.songs)-len(ready),
                 songs=outcomes, backup=str(backup) if backup else None)
 

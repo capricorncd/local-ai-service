@@ -81,6 +81,19 @@ fn save_download(request: tauri::ipc::Request<'_>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_directory(path: String) -> Result<(), String> {
+    let directory = PathBuf::from(path);
+    if !directory.is_absolute() || !directory.is_dir() {
+        return Err("目录不存在或已移动".into());
+    }
+    #[cfg(windows)] {
+        std::process::Command::new("explorer.exe").arg(directory).spawn()
+            .map(|_| ()).map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))] { Err("此功能仅支持 Windows".into()) }
+}
+
+#[tauri::command]
 fn reveal_file(path: String) -> Result<(), String> {
     let path = PathBuf::from(path.replace('/', "\\"));
     if !path.is_absolute() || !path.is_file() {
@@ -153,7 +166,7 @@ fn main() {
             app.manage(Mutex::new(service));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connection, bootstrap, restart_api, system_language, save_download, reveal_file])
+        .invoke_handler(tauri::generate_handler![connection, bootstrap, restart_api, system_language, save_download, reveal_file, open_directory])
         .build(tauri::generate_context!()).expect("无法启动桌面应用")
         .run(|app, event| { if let tauri::RunEvent::Exit = event { app.state::<Mutex<Service>>().lock().unwrap().stop(); } });
 }

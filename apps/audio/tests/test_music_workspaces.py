@@ -27,14 +27,14 @@ def test_generation_assigns_every_song_and_preserves_edits(tmp_path, monkeypatch
     manager.update(job['id'], 'succeeded', {'files': [{'title': 'Old'}, {'title': 'Old 2'}]})
     restored = Manager(tmp_path)
     song = restored.job(job['id'])
-    assert song['song_metadata']['0'] == {'title': 'Renamed', 'group': 'New group'}
+    assert song['song_metadata']['0'] == {'title': 'Renamed', 'group': 'New group', 'notes': ''}
     assert song['song_metadata']['1']['group'] == 'BGM'
     assert set(restored.music_workspaces()) == {'BGM', 'New group'}
     plain = asyncio.run(manager.submit('music', MusicRequest(count=1).model_dump()))
     assert not plain['song_metadata']
     # Existing group metadata is imported without modifying its songs.
     with connect(manager.db_path) as db:
-        db.execute('INSERT INTO music_metadata VALUES (?,?,?,?)', (plain['id'], 0, 'Legacy song', 'Legacy group'))
+        db.execute('INSERT INTO music_metadata (job_id,song_index,title,group_name) VALUES (?,?,?,?)', (plain['id'], 0, 'Legacy song', 'Legacy group'))
     assert 'Legacy group' in Manager(tmp_path).music_workspaces()
 
 
@@ -47,11 +47,11 @@ def test_rename_workspace_updates_song_membership_and_persists(tmp_path):
                    ('a', 'music', 'succeeded', 1, 1,
                     '{"workspace":"Old","source_group":"Old","count":2}',
                     '{"files":[{},{}]}'))
-        db.execute('INSERT INTO music_metadata VALUES (?,?,?,?)', ('a', 0, 'First', 'Old'))
-        db.execute('INSERT INTO music_metadata VALUES (?,?,?,?)', ('a', 1, 'Second', 'Taken'))
+        db.execute('INSERT INTO music_metadata (job_id,song_index,title,group_name) VALUES (?,?,?,?)', ('a', 0, 'First', 'Old'))
+        db.execute('INSERT INTO music_metadata (job_id,song_index,title,group_name) VALUES (?,?,?,?)', ('a', 1, 'Second', 'Taken'))
     assert manager.rename_music_workspace('Old', '  New  ') == {'name': 'New'}
     job = Manager(tmp_path).job('a')
-    assert job['song_metadata']['0'] == {'title': 'First', 'group': 'New'}
+    assert job['song_metadata']['0'] == {'title': 'First', 'group': 'New', 'notes': ''}
     assert job['song_metadata']['1']['group'] == 'Taken'
     assert job['request']['workspace'] == job['request']['source_group'] == 'New'
     assert Manager(tmp_path).music_workspaces() == ['New', 'Taken']

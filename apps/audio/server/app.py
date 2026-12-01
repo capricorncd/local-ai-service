@@ -53,6 +53,12 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
             raise HTTPException(401, '需要有效的 Bearer API Key')
 
     secured = [Depends(auth)]
+    from .music_song_covers import register_song_covers
+    register_song_covers(app, manager, secured)
+    from .music_languages import register_music_languages
+    register_music_languages(app, manager, secured)
+    from .music_collections import register_collection_annotations
+    register_collection_annotations(app, manager, secured)
     desktop_key = secrets.token_urlsafe(32) if os.environ.get('LOCAL_AI_DESKTOP') == '1' else None
     if desktop_key:
         (home / 'desktop-token').write_text(desktop_key, 'utf-8')
@@ -63,14 +69,21 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         if not secrets.compare_digest(x_desktop_key, desktop_key):
             raise HTTPException(403, '桌面连接已失效，请重新连接或重启应用')
 
-    @app.delete('/internal/music/jobs/{job_id}/songs/{index}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
-    async def trash_music_song(job_id: str, index: int):
-        result = await manager.trash_music_song(job_id, index)
+    async def remove_music_song(job_id, index, mode):
+        result = await manager.trash_music_song(job_id, index, mode)
         with playback_lock:
             for ticket, (path, _) in list(playback_tickets.items()):
                 if not path.is_file():
                     playback_tickets.pop(ticket, None)
         return result
+
+    @app.delete('/internal/music/jobs/{job_id}/songs/{index}/{mode}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
+    async def remove_music_song_by_mode(job_id: str, index: int, mode: Literal['record', 'directory']):
+        return await remove_music_song(job_id, index, mode)
+
+    @app.delete('/internal/music/jobs/{job_id}/songs/{index}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
+    async def trash_music_song(job_id: str, index: int):
+        return await remove_music_song(job_id, index, None)
 
     @app.delete('/internal/music/jobs/{job_id}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
     async def trash_music_job(job_id: str):
@@ -195,6 +208,10 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
     def imported_music():
         return manager.imported_music()
 
+    @app.get('/v1/music/library', dependencies=secured)
+    def music_library():
+        return manager.music_library()
+
     from .music_imports import register_music_imports
     register_music_imports(app, manager, secured)
 
@@ -309,8 +326,8 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         return manager.annotate_music(job_id, index, annotation.rating, annotation.favorite)
 
     @app.get('/v1/music/workspaces', dependencies=secured)
-    def music_workspaces():
-        return manager.music_workspaces()
+    def music_workspaces(details: bool = False):
+        return manager.music_workspaces(details=details)
 
     @app.post('/v1/music/workspaces', dependencies=secured, status_code=201)
     def create_music_workspace(request: MusicWorkspaceRequest):
@@ -354,7 +371,7 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
 
     @app.put('/v1/music/jobs/{job_id}/songs/{index}', dependencies=secured)
     def edit_song(job_id: str, index: int, metadata: SongMetadata):
-        return manager.edit_song(job_id, index, metadata.title, metadata.group)
+        return manager.edit_song(job_id, index, metadata.title, metadata.group, metadata.notes)
 
     @app.post('/v1/music/jobs/{job_id}/songs/{index}/played', dependencies=secured)
     def mark_music_played(job_id: str, index: int):
@@ -712,6 +729,8 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
     register_audio_editor(app, manager, secured)
     from .music_lyric_translations import register_lyric_translations
     register_lyric_translations(app, manager, secured)
+    from .music_lyric_text import register_lyric_text
+    register_lyric_text(app, manager, secured)
     from .music_story import register_music_story
     register_music_story(app, manager, secured, song_lyrics_source, latest_song_lyrics)
     from .music_analysis_api import register_music_analysis

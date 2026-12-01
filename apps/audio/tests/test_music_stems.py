@@ -43,7 +43,7 @@ def test_separation_queue_dedup_and_metadata(tmp_path):
     manager.edit_song(first['id'],1,'Backing','My Group')
     saved=manager.job(first['id'])
     assert saved['result']['files'][1]['tag']=='instrumental'
-    assert saved['song_metadata']['1']=={'title':'Backing','group':'My Group'}
+    assert saved['song_metadata']['1']=={'title':'Backing','group':'My Group', 'notes': ''}
 
 
 def test_uploaded_music_separation(tmp_path, monkeypatch):
