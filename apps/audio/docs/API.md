@@ -1,5 +1,7 @@
 # 音频应用 API
 
+手机 Web 音乐库：电脑音乐生成页点击「手机访问」扫码；支持工作区 / 专辑浏览、播放、评分和收藏。详见 [手机访问说明](music-mobile.md)。
+
 [全部应用](../../../API.md) · [完整接口与请求模型](API-REFERENCE.md)
 
 默认地址 `http://127.0.0.1:19876`。业务接口使用音频应用自己的 `Authorization: Bearer <token>`。桌面默认从 `%APPDATA%\studio.local-ai.manager\api-token` 读取；单独运行默认为 `apps/audio/data/api-token`，指定 `--data-dir` 后以该目录为准。`GET /health` 无需认证。在线文档 `/docs`，字段 schema `/openapi.json`。

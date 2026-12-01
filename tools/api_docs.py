@@ -131,7 +131,7 @@ def render(name: str, data: dict, notes: dict) -> str:
         op = schema["paths"][path][method.lower()]
         lines += [f"### {key}", "", notes[key], ""]
         if sources[key]["internal"]:
-            lines += ["**桌面内部接口**：需要 `X-Desktop-Key`；普通 Bearer Token 无法调用，未在公共 OpenAPI 发布。", ""]
+            lines += ["**桌面内部接口**：需要 `X-Desktop-Key`；普通 Bearer Token 无法调用，未在公共 OpenAPI 发布。" if path.startswith('/internal/') else "此页面路由未在公共 OpenAPI 发布；访问要求见上述行为说明。", ""]
         lines += [f"实现：`{sources[key]['source']}` → `{sources[key]['handler']}`。", ""]
         parameters = op.get("parameters", [])
         if parameters:
