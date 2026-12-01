@@ -83,6 +83,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       else if (url.pathname==='/v1/config') body = Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
       else if (url.pathname==='/v1/jobs') body = jobs;
       else if (url.pathname==='/v1/music/imports') body = imports;
+      else if (url.pathname.endsWith('/covers')) body={covers:[]};
+      else if (url.pathname.startsWith('/v1/music/workspaces/')&&url.pathname.endsWith('/songs')) body=[];
       else if (url.pathname===`/v1/music/jobs/${older.id}/source`) body={title:'Song_2',job_id:batchId,audio_index:1,group:'Original workspace',created:1,duration:62,model:'YuE2',style,lyrics,available:true,url:`/v1/jobs/${batchId}/files/1`};
       else if (url.pathname==='/v1/music/jobs/suno-0/source') body=null;
       else if (url.pathname==='/v1/music/workspaces'&&request.method()==='POST'){
@@ -103,9 +105,14 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       } else if (request.method()==='DELETE' && ['/v1/jobs/'+ 'b'.repeat(32),'/v1/jobs/'+ 'd'.repeat(32)].includes(url.pathname)) {
         const id = url.pathname.split('/').pop(); cancelledIds.push(id); stopped++;
         jobs = jobs.map(job=>job.id===id?{...job,status:'cancelled',error:'用户取消'}:job); body = jobs.find(job=>job.id===id);
-      } else if (request.method()==='DELETE' && url.pathname===`/internal/music/jobs/${batchId}/songs/0`) {
+      } else if (request.method()==='DELETE' && url.pathname===`/internal/music/jobs/${batchId}/songs/0/record`) {
         deletions++; batch.deleted_indices = [0]; body = {trashed:true,deleted_indices:[0]};
-      } else throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
+      } else if (request.method()==='DELETE' && url.pathname===`/internal/music/jobs/${older.id}/songs/0/directory`) {
+        deletions++; older.deleted_indices=[0]; body={trashed:true,deleted_indices:[0]};
+      } else if(url.pathname==='/v1/music/library') body=jobs;
+      else if(url.pathname==='/v1/music/collections/annotations') body={annotations:[]};
+      else if(url.pathname==='/v1/music/albums') body=[];
+      else throw new Error(`Unexpected API request: ${request.method()} ${url.pathname}`);
       await route.fulfill({status:200,json:body,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'}});
     });
     // Fulfill the built app in memory so UI checks need no localhost server.
@@ -119,7 +126,63 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     });
     await page.goto(origin);
     await page.locator('.music-song').nth(2).waitFor();
-    assert.deepEqual(await page.locator('.music-song .song-title>strong').allTextContents(),['Song_1','Song_2','Song_0']);
+    if(process.argv.includes('--song-copy')){
+      const details=page.locator('.song-details-panel');
+      async function checkCopy(title,workspace){
+        const card=page.getByRole('article',{name:'查看歌曲详情：'+title,exact:true});
+        await card.getByRole('button',{name:'复制歌名',exact:true}).click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),title);
+        assert.equal(await details.count(),0);
+        await card.press('Enter');
+        await details.getByRole('button',{name:'复制工作区名称/歌名',exact:true}).click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),workspace+'/'+title);
+        assert.equal(await details.getByRole('button',{name:'播放',exact:true}).count(),0);
+        await details.getByRole('button',{name:'关闭歌曲详情'}).click();
+      }
+      await checkCopy('Song_2','未分组');
+      await page.getByRole('button',{name:'Workspaces',exact:true}).click();
+      await page.getByRole('button',{name:'进入工作区 SUNO 测试',exact:true}).click();
+      await checkCopy('Imported 204','SUNO 测试');
+      assert.deepEqual(errors,[]);
+      console.log('Verified title-only list copy, workspace/title detail copy, and no detail play button.');
+      return;
+    }
+    if(process.argv.includes('--song-delete')){
+      await page.evaluate(()=>{
+        window.isTauri=true;
+        window.openedFolders=[];
+        window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+          if(cmd==='open_directory'){window.openedFolders.push(args.path);return;}
+          if(cmd==='connection')return {base:'http://127.0.0.1:19876',token:'test',desktop_key:'fixture'};
+          throw Error('Unexpected desktop command: '+cmd);
+        }};
+      });
+      const openDelete=async title=>{
+        await page.locator('.music-song').filter({hasText:title}).getByRole('button',{name:'更多操作',exact:true}).click();
+        await page.getByRole('menuitem',{name:'删除歌曲',exact:true}).click();
+        return page.getByRole('dialog',{name:'删除歌曲',exact:true});
+      };
+      const dialog=await openDelete('Song_1');
+      assert.ok((await dialog.innerText()).includes('放入回收站会将歌曲目录及其中的全部文件移入系统回收站。'));
+      assert.ok(!(await dialog.innerText()).includes('从列表移除，保留原音频文件。'));
+      await dialog.locator('.ui-dialog-body').getByRole('button',{name:'查看目录',exact:true}).click();
+      assert.deepEqual(await page.evaluate(()=>window.openedFolders),['/test/']);
+      assert.equal(deletions,0);
+      await dialog.getByRole('button',{name:'取消',exact:true}).click();
+      await openDelete('Song_1');
+      await dialog.getByRole('button',{name:'删除记录',exact:true}).click();
+      await dialog.waitFor({state:'detached'});
+      assert.equal(await page.locator('.music-song').filter({hasText:'Song_1'}).count(),0);
+      await openDelete('Song_0');
+      await dialog.getByRole('button',{name:'放入回收站',exact:true}).click();
+      await dialog.waitFor({state:'detached'});
+      assert.equal(deletions,2);
+      assert.equal(await page.locator('.music-song').filter({hasText:'Song_2'}).count(),1);
+      assert.deepEqual(errors,[]);
+      console.log('Song deletion verified: folder preview, cancel and both explicit actions.');
+      return;
+    }
+    assert.deepEqual(await page.locator('.music-song .song-title>strong').allTextContents(),['Song_0','Song_1','Song_2']);
     assert.equal(await page.locator('.music-song').filter({hasText:'Song_0'}).locator('.song-title-tag').innerText(),'Cover');
     const timing=page.locator('.music-song').filter({hasText:'Song_2'}).locator('.song-timing');
     assert.equal(await timing.locator('.song-created-meta').count(),0);
@@ -164,7 +227,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     const panel = page.locator('.song-details-panel');
     await panel.waitFor();
     assert.equal(await panel.locator('.song-details-title').innerText(),'Song_2');
-    assert.equal(await panel.locator('.song-details-text').first().innerText(),style);
+    assert.equal(await panel.locator('.song-details-text').filter({hasText:style}).innerText(),style);
     assert.equal(await panel.locator('.song-details-lyrics').innerText(),lyrics);
     assert.equal(await panel.locator('dl>div').filter({hasText:'随机种子'}).locator('dd').innerText(),'1');
     await panel.getByRole('button',{name:'复制提示词',exact:true}).click();
@@ -235,7 +298,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       const scoreToggle=await page.locator('.music-composer-footer .score-toggle-control').boundingBox();
       const generate=await page.locator('.composer-generate').boundingBox();
       assert.ok(scoreToggle.x+scoreToggle.width<=generate.x+1,JSON.stringify({width,scoreToggle,generate}));
-      assert.equal(await page.locator('.music-creation-tabs').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+      assert.equal(await page.locator('.music-creation-tabs').count(),0);
+      assert.equal(await page.locator('.music-composer-panel .music-pane-header h2').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
       if(width===1780){const list=await page.locator('.music-song-panel').boundingBox();assert.ok(bounds.x>=list.x+list.width-1);}
     }
     await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
@@ -316,8 +380,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(deletions,0);
     await first.getByRole('button',{name:'更多操作',exact:true}).click();
     await page.getByRole('menuitem',{name:'删除歌曲',exact:true}).click();
-    await dialog.getByRole('button',{name:'确认删除',exact:true}).click();
-    await page.getByText('歌曲及对应歌谱已移入回收站，同批次其他歌曲已保留。',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'删除记录',exact:true}).click();
+    await page.getByText('歌曲记录已删除',{exact:true}).waitFor();
     assert.equal(deletions,1);
     assert.equal(await page.locator('.music-song').filter({hasText:'Song_1'}).count(),0);
     assert.equal(await page.locator('.music-song').filter({hasText:'Song_2'}).count(),1);
@@ -338,7 +402,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.match(await panel.innerText(),/Original SUNO description/);
     assert.equal(await panel.locator('.song-details-lyrics').innerText(),'[Verse]\n原始歌词');
     assert.ok((await panel.locator('time').getAttribute('datetime')).startsWith('2025-'));
-    assert.equal(await panel.getByRole('button',{name:'播放',exact:true}).isDisabled(),true);
+    assert.equal(await panel.getByRole('button',{name:'播放',exact:true}).count(),0);
     await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
     await page.locator('.song-filter-dropdown summary').click();
     await page.getByRole('button',{name:'仅看有音频',exact:true}).click();
@@ -349,7 +413,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(await playable.locator('.song-duration-meta strong').innerText(),'03:09.720');
     assert.equal(await playable.getByRole('button',{name:'播放',exact:true}).isEnabled(),true);
     await playable.click({position:{x:8,y:8}});
-    assert.equal(await panel.getByRole('button',{name:'播放',exact:true}).isEnabled(),true);
+    assert.equal(await panel.getByRole('button',{name:'播放',exact:true}).count(),0);
     await panel.getByText('未保存来源歌曲信息',{exact:true}).waitFor();
     await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
     await playable.getByRole('button',{name:'更多操作',exact:true}).click();

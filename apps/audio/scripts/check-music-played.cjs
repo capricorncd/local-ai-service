@@ -1,6 +1,5 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const http = require('node:http');
 const assert = require('node:assert/strict');
 const {chromium} = require('C:/Users/capri/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
@@ -10,29 +9,33 @@ const song = (id,title,imported=false,count=1) => ({id,service:'music',status:'s
   request:{title,count,...(imported?{import_source:'suno-library'}:{})},played_indices:[],
   result:{files:Array.from({length:count},(_,index)=>({title:count===1?title:`${title}_${index+1}`,path:`/test/${id}-${index}.wav`,url:`/v1/jobs/${id}/files/${index}`,duration:2}))}});
 const native = song('a'.repeat(32),'Native',false,2);
+native.lyrics_indices=[1];
 const imported = song('suno-original','Imported');
 imported.request.import_source='suno-library';
 const cover = song('suno-cover','Imported Cover',true);
 cover.request.variation_action='cover';
 const imports=[imported,cover];
+const jobs=[native];
+cover.lyrics_indices=[0];
+imported.request.lyrics='Plain lyrics';
 const saved=[];
-const audio=Buffer.alloc(32044);
+const audio=Buffer.alloc(44+8000*2*8);
 audio.write('RIFF',0);audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
 audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
 audio.writeUInt32LE(8000,24);audio.writeUInt32LE(16000,28);audio.writeUInt16LE(2,32);audio.writeUInt16LE(16,34);
 audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
-const server=http.createServer((request,response)=>{
-  const url=new URL(request.url,'http://localhost');
-  const target=path.resolve(dist,'.'+(url.pathname==='/'?'/index.html':url.pathname));
-  if(!target.startsWith(dist+path.sep)||!fs.existsSync(target)){response.writeHead(404).end();return;}
-  response.writeHead(200,{'Content-Type':{'.html':'text/html','.js':'application/javascript','.css':'text/css'}[path.extname(target)]||'application/octet-stream'});
-  fs.createReadStream(target).pipe(response);
-});
 (async()=>{
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({args:['--autoplay-policy=no-user-gesture-required']});
   try{
     const context=await browser.newContext();
+    const origin='http://127.0.0.1:1420';
+    await context.route(origin+'/**',async route=>{
+      const pathname=new URL(route.request().url()).pathname;
+      const target=path.resolve(dist,'.'+(pathname==='/'?'/index.html':pathname));
+      if(!target.startsWith(dist+path.sep)||!fs.existsSync(target))return route.fulfill({status:404,body:''});
+      const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css'}[path.extname(target)];
+      await route.fulfill({path:target,contentType});
+    });
     await context.addInitScript(()=>{
       localStorage.setItem('local-ai-ui-language','zh-CN');
       localStorage.setItem('local-ai-draft-v1:main.tsx:page',JSON.stringify('music'));
@@ -46,13 +49,22 @@ const server=http.createServer((request,response)=>{
       if(request.method()==='OPTIONS') body={};
       else if(url.pathname==='/v1/status') body={services,current_job:null,queued:0};
       else if(url.pathname==='/v1/config') body=Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
-      else if(url.pathname==='/v1/jobs') body=[native];
+      else if(url.pathname==='/v1/jobs') body=jobs;
       else if(/^\/v1\/jobs\/[^/]+$/.test(url.pathname)) body=[native,...imports].find(job=>job.id===url.pathname.split('/').pop());
       else if(url.pathname==='/v1/music/imports') body=imports;
+      else if(['/v1/music/albums','/v1/music/library'].includes(url.pathname)) body=[];
+      else if(url.pathname==='/v1/music/collections/annotations') body={annotations:[]};
       else if(url.pathname==='/v1/music/lora-options') body={directory:'',directory_exists:true,files:[]};
       else if(['/v1/voices','/v1/music/workspaces'].includes(url.pathname)) body=[];
       else if(url.pathname==='/v1/music/jobs/suno-cover/source') body=null;
-      else if(/^\/v1\/music\/jobs\/[^/]+\/songs\/\d+\/lyrics$/.test(url.pathname)) body={job:null};
+      else if(url.pathname.endsWith('/covers')) body={covers:[]};
+      else if(url.pathname.endsWith('/lyric-translations')) body={translations:[]};
+      else if(/^\/v1\/music\/jobs\/[^/]+\/songs\/\d+\/lyrics$/.test(url.pathname)){
+        const [,id,index]=url.pathname.match(/jobs\/([^/]+)\/songs\/(\d+)/);
+        const file=[native,...imports].find(job=>job.id===id).result.files[Number(index)];
+        const word={text:file.title,start_ms:0,end_ms:8000};
+        body={job:{status:'succeeded',result:{karaoke:{duration_ms:8000,lines:[{...word,words:[word]}]}}}};
+      }
       else if(url.pathname==='/v1/playback') body={url:'/v1/playback/test-audio-'+encodeURIComponent(request.postDataJSON().source)};
       else if(url.pathname.startsWith('/v1/playback/test-audio-')){
         await route.fulfill({status:200,body:audio,contentType:'audio/wav',headers});return;
@@ -68,8 +80,24 @@ const server=http.createServer((request,response)=>{
     page.on('pageerror',error=>errors.push(error.message));
     const card=title=>page.locator('.music-song').filter({has:page.locator('.song-title>strong').getByText(title,{exact:true})});
     const tag=title=>card(title).locator('.song-title-tag');
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    const player=page.locator('.audio-player');
+    const controls=player.locator('audio[controls]');
+    async function advanceTo(title){
+      await controls.evaluate(audio=>{audio.currentTime=audio.duration-.15;});
+      await player.locator('.audio-player-heading strong').getByText(title,{exact:true}).waitFor();
+      assert.equal(await controls.count(),1,'Only the current song has playback controls');
+      await player.locator('.karaoke-current').getByText(title,{exact:true}).waitFor();
+      await page.waitForFunction(()=>{const audio=document.querySelector('.audio-player audio');return audio&&!audio.paused&&audio.currentTime>0&&audio.currentTime<2;});
+    }
+    await page.goto(origin);
     await tag('Imported').waitFor();
+    const lyricsBadge=title=>card(title).locator('.song-card-footer abbr[title="歌词已对齐"]');
+    assert.equal(await lyricsBadge('Imported Cover').innerText(),'词');
+    assert.equal(await lyricsBadge('Native_2').innerText(),'词');
+    assert.equal(await lyricsBadge('Native_1').count(),0);
+    assert.equal(await lyricsBadge('Imported').count(),0);
+    jobs.unshift({id:'aligned-import',service:'lyrics',status:'succeeded',created:2,request:{source_job_id:imported.id,source_audio_index:0},result:{files:[],karaoke:{lines:[]}}});
+    await lyricsBadge('Imported').waitFor();
     assert.equal(await tag('Imported').innerText(),'原曲');
     assert.equal(await tag('Imported Cover').innerText(),'Cover');
     const unplayedColor=await tag('Imported').evaluate(node=>getComputedStyle(node).backgroundColor);
@@ -79,9 +107,9 @@ const server=http.createServer((request,response)=>{
     assert.notEqual(await tag('Imported').evaluate(node=>getComputedStyle(node).backgroundColor),unplayedColor);
     assert.deepEqual(saved,[['suno-original',0]]);
     assert.ok((await tag('Imported Cover').getAttribute('class')).includes('unplayed'));
-    await card('Imported Cover').locator('.actions>button').first().click();
+    await advanceTo('Imported Cover');
     await tag('Imported Cover').locator('xpath=self::*[not(contains(@class,"unplayed"))]').waitFor();
-    await card('Native_1').locator('.actions>button').first().click();
+    await advanceTo('Native_1');
     await tag('Native_1').locator('xpath=self::*[not(contains(@class,"unplayed"))]').waitFor();
     assert.ok((await tag('Native_2').getAttribute('class')).includes('unplayed'));
     assert.deepEqual(saved,[['suno-original',0],['suno-cover',0],[native.id,0]]);
@@ -91,4 +119,4 @@ const server=http.createServer((request,response)=>{
     assert.deepEqual(errors,[]);
     console.log('Playback verified: imported Original/Cover badge colors update, persist after reload, and only the played batch track changes.');
   }finally{await browser.close();}
-})().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.close());
+})().catch(error=>{console.error(error);process.exitCode=1;});

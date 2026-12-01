@@ -1,20 +1,28 @@
 import {useEffect, useState} from 'react';
-import {Copy, Play, X} from 'lucide-react';
+import {Copy, X} from 'lucide-react';
 import {t} from './i18n';
 import {SongLyricsTabs, type TranslationRequest} from './SongLyricsTabs';
+import {SongNotes} from './SongNotes';
+import {SongCovers} from './SongCovers';
+import {SongLanguage} from './SongLanguage';
 import type {SongJob} from './MusicSongs';
 import {SongTiming, songDuration} from './SongTiming';
 import {PlaybackMark} from './PlaybackMark';
 import {isCoverSong,type CoverSource} from './songOrigin';
 
-export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlaySource,translationRequest}: {
+export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api,onPlaySource,translationRequest,onSaveNotes,disabled,notesRequest,language,onSaveLanguage}: {
     job: SongJob;
+    disabled: boolean;
+    language:string;
+    onSaveLanguage:(language:string|null)=>Promise<void>;
+    notesRequest?: number;
+    onSaveNotes: (notes:string)=>Promise<void>;
     translationRequest?: TranslationRequest;
     index: number;
     title: string;
     sourceJob?: SongJob;
     onClose: () => void;
-    onPlay: () => void;
+    workspaceName: string;
     api:(path:string,options?:RequestInit)=>Promise<any>;
     onPlaySource:(url:string,title:string)=>void;
 }) {
@@ -69,9 +77,13 @@ export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlay
     return <section className="panel song-details-panel" aria-label={t('歌曲详情')} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
         <div className="song-details-header"><h2>{t('歌曲详情')}</h2><button type="button" className="icon-button" title={t('关闭歌曲详情')} aria-label={t('关闭歌曲详情')} onClick={onClose}><X size={18}/></button></div>
         <div className="song-details-body">
-            <h3 className="song-details-title">{title}</h3>
-            {file?<div className="actions"><button type="button" className="button light" onClick={onPlay}><PlaybackMark source={file.url} label={t('播放')}/></button></div>:!!job.request.import_source&&<div className="actions"><button type="button" className="button light" disabled><Play size={14}/>{t('播放')}</button><span className="muted">{t('未找到本地音频，无法播放或 Cover')}</span></div>}
+            <div className="song-details-title-row">
+                <h3 className="song-details-title">{title}</h3>
+                <button type="button" className="song-title-icon" aria-label={t('复制工作区名称/歌名')} title={t('复制工作区名称/歌名')} onClick={()=>copy(`${workspaceName}/${title}`)}><Copy size={16}/></button>
+            </div>
             <SongTiming created={job.created} duration={songDuration(file?.duration,request.source_duration)} fileTime={request.source_time_kind==='file_modified'} className="song-details-meta"/>
+            <SongCovers key={`${job.id}-${index}`} jobId={job.id} index={index} api={api} disabled={disabled}/>
+            <SongLanguage value={language} save={onSaveLanguage} disabled={disabled}/>
             {(job.result?.model || sourceJob?.result?.model) && <p className="song-details-model">{job.result?.model || sourceJob?.result?.model}</p>}
             {!!request.import_source&&<p className="muted">{t('外部导入')}{file?' · '+t('音频引用原文件'): ' · '+t('仅歌曲信息')}</p>}
             {isStem && <p className="muted">{t('来源：{0}',String(job.request.source_title || ''))}</p>}
@@ -91,6 +103,7 @@ export function SongDetails({job,index,title,sourceJob,onClose,onPlay,api,onPlay
             {typeof request.description_prompt==='string'&&request.description_prompt&&<section className="song-details-section"><div className="song-details-section-heading"><h3>{t('生成描述')}</h3><button type="button" className="icon-button" title={t('复制')} onClick={()=>copy(String(request.description_prompt))}><Copy size={16}/></button></div><p className="song-details-text">{request.description_prompt}</p></section>}
             <SongLyricsTabs jobId={job.id} index={index} lyrics={lyrics} api={api} onCopy={copy} translationRequest={translationRequest}/>
             <section className="song-details-section"><h3>{t('生成参数')}</h3><dl className="song-details-parameters">{parameters.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value===undefined || value===null || value==='' ? t('未保存') : String(value)}</dd></div>)}</dl></section>
+            <SongNotes notes={job.song_metadata?.[String(index)]?.notes||''} disabled={disabled} save={onSaveNotes} copy={copy} editRequest={notesRequest}/>
         </div>
     </section>;
 }

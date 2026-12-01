@@ -73,7 +73,7 @@ Invoke-RestMethod -Method Patch -Uri "$base/v1/music/workspaces/$album/details" 
 
 `GET /v1/music/workspaces` 返回工作区名称数组。`POST /v1/music/workspaces` 接收 `{"name":"One More Replay"}`，首次成功 201 `{"name":"One More Replay"}`，重名 409。rename 返回 200 `{name}`，同步专辑关系及歌曲分组。
 
-`PUT /v1/music/jobs/{job_id}/songs/{index}` 接收 `{"title":"歌名","group":"工作区名称"}`，返回更新后的完整 Job。title 最多 120 字，group 最多 60 字；group 为空表示无分组，非空工作区自动创建。与加入专辑是两个独立操作，不能用专辑 songs 接口移动歌曲分组。
+`PUT /v1/music/jobs/{job_id}/songs/{index}` 接收 `{"title":"歌名","group":"工作区名称","notes":"歌曲说明或备注\n支持多行"}`，返回更新后的完整 Job。`notes` 为可选字符串，不设字数上限；省略或传 `null` 保留原备注，传 `""` 清空。备注保存在每首歌曲的 `song_metadata["索引"].notes` 中，生成歌曲和外部导入歌曲均支持，改名、移动工作区及重启后仍保留。title 最多 120 字，group 最多 60 字；group 为空表示无分组，非空工作区自动创建。与加入专辑是两个独立操作，不能用专辑 songs 接口移动歌曲分组。
 
 `PUT /v1/music/jobs/{job_id}/songs/{index}/annotation` 接收 `{"rating":5,"favorite":true}` 并返回同形对象；两字段均必填，rating 必须为 0..5 的严格整数，favorite 为严格布尔值。`POST /v1/music/jobs/{job_id}/songs/{index}/played` 无请求体，返回 `{played_indices:[0]}`，应在实际播放开始后调用。
 
