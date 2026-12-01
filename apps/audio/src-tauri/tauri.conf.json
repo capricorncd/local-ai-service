@@ -28,7 +28,8 @@
   "bundle": {
     "active": false,
     "resources": {
-      "../server/": "server/"
+      "../server/": "server/",
+      "../dist/": "web/"
     }
   }
 }

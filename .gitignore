@@ -160,6 +160,7 @@ data/
 
 # Runtime credentials and databases, including custom data directories
 api-token
+mobile-token
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

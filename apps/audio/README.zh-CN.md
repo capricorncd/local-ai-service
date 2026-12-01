@@ -1,4 +1,5 @@
 # Local AI Service
+手机 Web 音乐库：电脑音乐生成页点击「手机访问」扫码；支持工作区 / 专辑浏览、播放、评分和收藏。详见 [手机访问说明](docs/music-mobile.md)。
 
 [音频 API 总览与完整接口参考](docs/API.md)
 

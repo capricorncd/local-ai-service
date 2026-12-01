@@ -249,6 +249,8 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 
 .connection-warning.connection-pending{background:var(--ui-accent-soft);color:var(--ui-accent-text)}
 
+.mobile-access-intro{display:flex;align-items:center;gap:12px;margin-bottom:20px}.mobile-access-intro svg{flex-shrink:0}.mobile-access-qr{display:flex;flex-direction:column;align-items:center;gap:12px;margin:22px 0}.mobile-access-qr>svg{width:250px;max-width:100%;height:auto;border-radius:8px;border:10px solid white}
+
 /* Manual lyric calibration: distinguish editable times, actions and the playhead line. */
 .karaoke-editor .karaoke-edit-line{padding:16px 14px;border-radius:10px;box-shadow:inset 3px 0 0 transparent;transition:background-color .15s,box-shadow .15s}
 .karaoke-edit-line-heading{display:flex;align-items:center;justify-content:flex-start;gap:12px;min-height:24px}

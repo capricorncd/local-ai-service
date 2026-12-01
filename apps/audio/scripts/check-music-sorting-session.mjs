@@ -1,0 +1,21 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+async function load(name){const source=fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;return import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));}
+const {compareMusicItems}=await load('musicSorting.ts');
+const items=[{title:'xxxxxx10',rating:1,created:10},{title:'xxxxxx2',rating:5,created:2},{title:'Other',rating:5,created:3}];
+assert.deepEqual([...items].sort((a,b)=>compareMusicItems(a,b,'rating-high')).map(x=>x.title),['Other','xxxxxx2','xxxxxx10']);
+assert.deepEqual([...items].sort((a,b)=>compareMusicItems(a,b,'name-asc')).map(x=>x.title),['Other','xxxxxx2','xxxxxx10']);
+assert.deepEqual([...items].sort((a,b)=>compareMusicItems(a,b,'name-desc')).map(x=>x.title),['xxxxxx10','xxxxxx2','Other']);
+assert.equal([...items].sort((a,b)=>compareMusicItems(a,b,'rating-low'))[0].rating,1);
+const storage=new Map();globalThis.localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+const session=await load('mobileSession.ts');
+assert.equal(session.readMobileView().order,'rating-high');
+const view={section:'favorites',favoritesTab:'albums',workspace:'A',search:'test',languageFilter:'ja',order:'name-desc',lyricsOpen:true,scrollY:123};
+session.saveMobileView(view);assert.deepEqual(session.readMobileView(),view);
+session.saveMobilePlayback({job_id:'song',index:2,time:42.25});assert.deepEqual(session.readMobilePlayback(),{job_id:'song',index:2,time:42.25});
+session.saveMobileQueue([{job_id:'song',index:2}]);assert.deepEqual(session.readMobileQueue(),[{job_id:'song',index:2}]);
+storage.set('local-ai-mobile-playback-v1','{"job_id":"x","index":-1,"time":42}');assert.equal(session.readMobilePlayback(),null);
+storage.set('local-ai-mobile-view-v1','not json');assert.equal(session.readMobileView().section,'workspaces');
+session.clearMobilePlayback();assert.equal(session.readMobilePlayback(),null);assert.deepEqual(session.readMobileQueue(),[]);
+console.log('Sorting/session passed: strict stars, natural names in both directions, view/position/queue persistence, malformed storage and unavailable playback cleanup.');

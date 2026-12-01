@@ -59,6 +59,8 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
     register_music_languages(app, manager, secured)
     from .music_collections import register_collection_annotations
     register_collection_annotations(app, manager, secured)
+    from .music_mobile import register_music_mobile
+    register_music_mobile(app, manager, secured)
     desktop_key = secrets.token_urlsafe(32) if os.environ.get('LOCAL_AI_DESKTOP') == '1' else None
     if desktop_key:
         (home / 'desktop-token').write_text(desktop_key, 'utf-8')

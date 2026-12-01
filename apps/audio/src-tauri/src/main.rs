@@ -20,7 +20,10 @@ impl Service {
         self.error = None;
         let log = fs::File::create(self.home.join("launcher.log")).map_err(|e|e.to_string())?;
         let mut command = Command::new(&self.bootstrap.python);
+        let packaged_web = self.script.parent().unwrap().parent().unwrap().join("web");
+        let web = if packaged_web.join("mobile.html").is_file() { packaged_web } else { self.root.join("apps/audio/dist") };
         command.arg(&self.script).arg("--data-dir").arg(&self.home).arg("--port").arg(self.bootstrap.port.to_string())
+            .arg("--host").arg("0.0.0.0").env("LOCAL_AI_WEB_DIST", web)
             .env("PYTHONUTF8", "1").env("PYTHONUNBUFFERED", "1").env("LOCAL_AI_ROOT", &self.root).env("LOCAL_AI_DESKTOP", "1").stdin(Stdio::null()).stdout(log.try_clone().map_err(|e|e.to_string())?).stderr(log);
         #[cfg(windows)] command.creation_flags(0x08000000);
         let mut child = command.spawn().map_err(|e| format!("API 服务无法启动，请配置 Python 运行环境：{e}"))?;
