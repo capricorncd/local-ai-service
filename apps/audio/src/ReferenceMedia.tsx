@@ -63,12 +63,12 @@ export function ReferenceMedia({file, onChange, disabled = false, api, service, 
     <label className={`dropzone ${dragging?'dragging':''}`} onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect=disabled?'none':'copy';if(!disabled)setDragging(true);}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false);}} onDrop={e=>{e.preventDefault();e.stopPropagation();choose(e.dataTransfer.files);}}>
       <input type="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aac,.opus,.mp4,.mov,.mkv,.webm,.avi" aria-label={label||t('参考音频或视频')} disabled={disabled} onChange={e=>{choose(e.target.files);e.target.value='';}}/>
       <Upload size={22}/><strong>{file?.name || t('拖入音频或视频，或点击上传')}</strong>
-      <p>{file ? `${(file.size/1024/1024).toFixed(1)} MB` : 'WAV / MP3 / FLAC / MP4 / MOV / MKV / WEBM / AVI · ≤ 512 MB'}</p>
+      {file && <p>{`${(file.size/1024/1024).toFixed(1)} MB`}</p>}
     </label>
     {file && !canPreview && <p role="status">{t('等待 API 连接，连接后将自动准备预览。')}</p>}
     {loading && <p role="status">{t('正在准备音频预览…')}</p>}
     {file && <div className="reference-preview">{preview && <audio controls src={preview} onError={()=>setError('音频预览失败，可尝试其他格式')}/>}<button type="button" className="text-button" disabled={disabled} onClick={()=>onChange(null)}><X size={14}/>{t('移除参考音频')}</button></div>}
-    <span className="reference-info"><InfoTip text={[service === 'music' && file && /\.(mp4|mov|mkv|webm|avi)$/i.test(file.name) ? t('最多试听 15 分钟，上传文件未截断；生成歌谱与歌曲改编使用完整音轨，最长 15 分钟。') : t('视频仅使用第一条音轨，最多试听 15 分钟；正式处理仍使用原文件及模型的时长限制。'), help].filter(Boolean).join('\n\n')}/></span>
+    <span className="reference-info"><InfoTip text={['WAV / MP3 / FLAC / OGG / M4A / AAC / OPUS / MP4 / MOV / MKV / WEBM / AVI · ≤ 512 MB', service === 'music' && file && /\.(mp4|mov|mkv|webm|avi)$/i.test(file.name) ? t('最多试听 15 分钟，上传文件未截断；生成歌谱与歌曲改编使用完整音轨，最长 15 分钟。') : t('视频仅使用第一条音轨，最多试听 15 分钟；正式处理仍使用原文件及模型的时长限制。'), help].filter(Boolean).join('\n\n')}/></span>
     {error && <><p role="alert" className="song-error">{t(error)}</p>{file && <button type="button" className="button light" disabled={loading || !canPreview} onClick={()=>setRetry(value=>value+1)}>{t('重试预览')}</button>}</>}
   </section>;
 }

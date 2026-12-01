@@ -309,6 +309,11 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 .audio-player>audio{flex:none;width:100%;height:40px;min-width:0}
 .audio-player>.now-playing-lyrics .karaoke-stage{padding:10px 12px 2px;border-radius:0;background:transparent}
 @media(max-width:1150px){.audio-player{left:220px}}
+
+.music-composer-body .form-field-label{display:flex;align-items:center;gap:4px;min-height:24px;line-height:20px}
+.music-composer-body .form-grid>label>:is(.ui-autocomplete,.input-with-button){margin-top:8px}
+
+.music-workspace>.music-composer-panel>.music-pane-header{min-height:56px;padding:14px 32px}
 .song-details-header{min-height:56px;padding:10px 22px}
 .karaoke-editor .karaoke-word-details>summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 0;list-style:none}
 .karaoke-word-details>summary::before{content:"▸";color:var(--ui-accent-text)}
