@@ -181,6 +181,7 @@ mobile-token
 /tests
 
 # Local editor, OS and temporary files
+/.codex/config.toml
 .idea/
 .DS_Store
 Thumbs.db
