@@ -22,6 +22,7 @@ export {initializeTheme} from './theme';
 export {Dialog,DialogActions,InfoTip} from './Dialog';
 
 export {Autocomplete, AutocompleteSelect} from './Autocomplete';
+export {Select} from './Select';
 
 export {InputTag,type InputTagProps} from './InputTag';
 
