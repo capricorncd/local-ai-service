@@ -81,7 +81,6 @@ aside nav{min-height:0;overflow-y:auto;flex:1}.sidebar-foot{flex-shrink:0;margin
 .counted-input textarea{display:block;margin:0;padding-bottom:38px}
 .counted-input .input-counter{position:absolute;right:22px;bottom:12px;margin:0;line-height:16px;pointer-events:none;font-size:12px;font-weight:400}
 
-.music-creation-tabs{display:flex;align-items:center;gap:0 16px;flex-wrap:wrap;min-width:0;flex:1}.music-creation-tabs button{width:auto;flex:0 0 auto;white-space:nowrap;margin:0;border-radius:0;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--text-secondary,#64748b);padding:10px 0;font:inherit;font-size:15px;font-weight:600;cursor:pointer}.music-creation-tabs button[aria-pressed=true]{color:var(--accent,#0f766e);border-bottom-color:currentColor}.music-creation-tabs button:focus-visible{outline:2px solid var(--accent,#0f766e);outline-offset:4px;border-radius:3px}.music-creation-tabs button:disabled{opacity:.5;cursor:not-allowed}
 
 .score-library-trigger{margin-top:18px}.score-dialog{width:min(1100px,calc(100vw - 48px))}.score-dialog .score-panel{margin:0;border:0;box-shadow:none}.score-dialog .section-title{gap:12px}.score-dialog .section-title h2{margin-right:auto}
 
@@ -107,7 +106,7 @@ aside nav{min-height:0;overflow-y:auto;flex:1}.sidebar-foot{flex-shrink:0;margin
 .music-page>.music-workspace{flex:1 1 auto;min-height:0;align-items:stretch}
 .music-page .music-workspace>.panel{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;align-self:stretch;scrollbar-gutter:stable}
 .music-page .music-workspace .music-song-list{max-height:none;overflow:visible}
-.main-shell>main.music-page.has-player{padding-bottom:100px}
+.main-shell>main.has-player{padding-bottom:calc(var(--audio-player-height,64px) + 44px)}
 .filter-favorite-tags{display:flex;gap:8px;flex-wrap:wrap}
 
 .music-page .music-workspace>.music-composer-panel{display:flex;flex-direction:column;overflow:hidden;padding:0;scrollbar-gutter:auto}
@@ -170,7 +169,7 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 
 .song-heading-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}.song-heading-actions .song-favorite{width:30px;height:30px;padding:5px}.song-card-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;margin-top:10px}.music-workspace .music-song .song-card-footer .song-created-meta{margin:0}.song-card-footer .song-stars{margin-left:auto}.music-song-heading+.actions{margin-top:12px}
 
-.karaoke-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;font-variant-numeric:tabular-nums}.karaoke-seek small{min-width:100px;font-variant-numeric:tabular-nums}.karaoke-editor fieldset{border:0;margin:0;padding:0;min-width:0}.karaoke-edit-line{border-bottom:1px solid var(--border);padding:16px 0}.karaoke-time-fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:10px 0}.karaoke-time-fields label{margin:0;width:135px}.karaoke-time-fields input,.karaoke-edit-word input{font-variant-numeric:tabular-nums}.karaoke-editor summary{cursor:pointer;color:var(--ui-accent-text);padding:8px 0}.karaoke-edit-word{display:grid;grid-template-columns:minmax(80px,1fr) 135px 135px;align-items:center;gap:10px;margin:6px 0}.karaoke-editor>.actions{margin-top:16px}.now-playing-lyrics{position:sticky;top:0;z-index:6;border-bottom:1px solid var(--border);background:var(--ui-surface)}.now-playing-lyrics .karaoke-stage{padding:12px 20px;border-radius:0;background:var(--ui-raised)}.now-playing-lyrics .karaoke-current{font-size:22px;min-height:1.6em}.now-playing-lyrics .karaoke-next{margin-top:2px;font-size:12px}@media(max-width:650px){.karaoke-edit-word{grid-template-columns:1fr 110px 110px}.karaoke-time-fields .button{font-size:11px;padding:10px}}
+.karaoke-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;font-variant-numeric:tabular-nums}.karaoke-seek small{min-width:100px;font-variant-numeric:tabular-nums}.karaoke-editor fieldset{border:0;margin:0;padding:0;min-width:0}.karaoke-edit-line{border-bottom:1px solid var(--border);padding:16px 0}.karaoke-time-fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:10px 0}.karaoke-time-fields>label{margin:0;width:135px}.karaoke-time-fields input,.karaoke-edit-word input{font-variant-numeric:tabular-nums}.karaoke-editor summary{cursor:pointer;color:var(--ui-accent-text);padding:8px 0}.karaoke-edit-word{display:grid;grid-template-columns:minmax(80px,1fr) 135px 135px;align-items:center;gap:10px;margin:6px 0}.karaoke-editor>.actions{margin-top:16px}.now-playing-lyrics{width:100%;min-width:0;border-top:1px solid var(--border);background:var(--ui-surface)}.now-playing-lyrics .karaoke-stage{padding:12px 20px;border-radius:0;background:var(--ui-raised)}.now-playing-lyrics .karaoke-current{font-size:22px;min-height:1.6em}.now-playing-lyrics .karaoke-next{margin-top:2px;font-size:12px}@media(max-width:650px){.karaoke-edit-word{grid-template-columns:1fr 110px 110px}.karaoke-time-fields .button{font-size:11px;padding:10px}}
 
 /* Selected songs open an independently scrolling details pane. */
 .song-timing{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px;min-width:0;font-size:11px;line-height:1.7}
@@ -216,6 +215,25 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 .song-lyrics-tab-action:hover,.song-lyrics-tab-action:focus-visible{color:var(--ui-accent-text);background:var(--ui-accent-soft)}
 .song-lyrics-error{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .song-lyrics-error>.song-error{flex:1;min-width:0;overflow-wrap:anywhere}
+.ui-dialog-body:has(> .karaoke-player-dialog){display:flex;flex-direction:column;overflow:hidden}
+.karaoke-player-dialog{display:flex;flex-direction:column;min-height:0}
+.karaoke-player-dialog>.karaoke-player-preview{flex:none}
+.karaoke-player-dialog>.karaoke-player-content{min-height:0;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--border);padding-top:12px}
+.ui-dialog-footer:has(> .song-lyrics-dialog-actions, > .karaoke-save-actions){justify-content:flex-start}
+.song-lyrics-dialog-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.lyrics-export-menu{position:fixed;z-index:10000;display:grid;min-width:160px;padding:5px;border:1px solid var(--ui-border);border-radius:9px;background:var(--ui-surface);box-shadow:0 8px 24px var(--ui-shadow)}
+.lyrics-export-menu button{display:flex;align-items:center;gap:9px;width:100%;padding:9px 12px;border:0;border-radius:5px;background:transparent;color:var(--ui-text);text-align:left;font-size:13px}
+.lyrics-export-menu button:hover,.lyrics-export-menu button:focus-visible{background:var(--ui-accent-soft);color:var(--ui-accent-text)}
+.karaoke-vocal-multiple{order:-1;display:inline-flex;align-items:center;gap:7px;margin:0;color:var(--ui-muted);font-size:12px;white-space:nowrap;cursor:pointer}
+.karaoke-dialog-step{display:inline-flex;align-items:center;gap:8px;margin:0;white-space:nowrap}
+.karaoke-dialog-step select{width:auto;margin:0}
+.karaoke-shift-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.karaoke-shift-actions .button{padding-inline:8px;white-space:nowrap}
+.karaoke-editor>.actions{flex-wrap:wrap}
+.karaoke-save-actions{display:inline-flex;align-items:center;gap:8px;flex-shrink:0}
+.ui-dialog-footer>.karaoke-save-actions{margin-inline-start:auto}
+.karaoke-alignment-report{flex-basis:100%;margin:0;color:var(--ui-muted)}
+.karaoke-save-actions~.song-error{flex-basis:100%;overflow-wrap:anywhere}
 .song-translation-form{display:grid;gap:14px}
 .song-translation-form>label{margin:0}
 .song-translation-form textarea{line-height:1.8;resize:vertical;min-height:200px}
@@ -230,3 +248,65 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 }
 
 .connection-warning.connection-pending{background:var(--ui-accent-soft);color:var(--ui-accent-text)}
+
+/* Manual lyric calibration: distinguish editable times, actions and the playhead line. */
+.karaoke-editor .karaoke-edit-line{padding:16px 14px;border-radius:10px;box-shadow:inset 3px 0 0 transparent;transition:background-color .15s,box-shadow .15s}
+.karaoke-edit-line-heading{display:flex;align-items:center;justify-content:flex-start;gap:12px;min-height:24px}
+.karaoke-edit-line-heading>strong{flex:1;min-width:0;overflow-wrap:anywhere}
+.karaoke-editor .karaoke-edit-line.is-current{background:var(--ui-accent-soft);box-shadow:inset 3px 0 0 var(--ui-accent)}
+.karaoke-edit-line.is-current .karaoke-edit-line-heading>strong{color:var(--ui-accent-text)}
+.karaoke-active-badge{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;padding:3px 8px;border-radius:20px;background:var(--ui-accent);color:var(--ui-on-accent);font-size:11px;font-weight:500;white-space:nowrap}
+.karaoke-editor input{background:var(--ui-input);color:var(--ui-text);font-weight:500}
+.karaoke-editor .button.light{background:var(--ui-raised);border-color:var(--ui-border);color:var(--ui-text)}
+.karaoke-editor .button.light:not(:disabled):hover{background:var(--ui-accent-soft);border-color:var(--ui-accent);color:var(--ui-accent-text)}
+.karaoke-editor .button.karaoke-line-preview{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-on-accent)}
+.karaoke-editor .button.karaoke-line-preview:not(:disabled):hover{background:var(--ui-accent-hover);color:var(--ui-on-accent)}
+
+/* Main playback lyrics live beneath the controls, inside the bottom player. */
+.audio-player{left:248px;right:24px;width:auto;transform:none;flex-direction:column;align-items:stretch;gap:12px}
+.audio-player-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.audio-player-heading>strong{flex:1;min-width:0;max-width:none}
+.audio-player>audio{flex:none;width:100%;height:40px;min-width:0}
+.audio-player>.now-playing-lyrics .karaoke-stage{padding:10px 12px 2px;border-radius:0;background:transparent}
+@media(max-width:1150px){.audio-player{left:220px}}
+.karaoke-editor .karaoke-word-details>summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 0;list-style:none}
+.karaoke-word-details>summary::before{content:"▸";color:var(--ui-accent-text)}
+.karaoke-word-details[open]>summary::before{content:"▾"}
+.karaoke-word-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
+.karaoke-editor .karaoke-word-actions .button{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:6px 10px}
+
+
+.karaoke-editor .karaoke-edit-line.has-timing-error{border-left:4px solid var(--ui-danger);background:color-mix(in srgb,var(--ui-danger) 8%,var(--ui-surface))}
+.karaoke-line-error{color:var(--ui-danger);font-size:12px;margin:5px 0}
+.karaoke-timing-warning{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px;margin:12px 0;border:1px solid var(--ui-danger);border-radius:8px;color:var(--ui-danger)}
+.karaoke-edit-word input:disabled{color:var(--ui-muted);background:var(--ui-raised);opacity:1;cursor:not-allowed}
+
+.karaoke-line-number{display:inline-flex;flex-shrink:0;align-items:center;justify-content:center;min-width:25px;padding:2px 5px;border-radius:5px;background:var(--ui-raised);color:var(--ui-muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+.karaoke-vocal-tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0;color:var(--ui-muted);font-size:12px}
+.karaoke-editor .karaoke-vocal-tools .button{padding:4px 8px;font-size:12px;min-height:26px}
+.karaoke-line-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
+.karaoke-vocal-tags,.karaoke-delivery-tags{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.karaoke-delivery-tags{padding-inline-start:8px;border-inline-start:1px solid var(--ui-border)}
+.karaoke-delivery-tag{position:relative;display:inline-flex;margin:0;cursor:pointer}
+.karaoke-delivery-tag input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
+.karaoke-delivery-tag input:focus-visible + span{outline:2px solid var(--ui-accent);outline-offset:2px}
+.karaoke-stage{position:relative}
+.karaoke-stage-tags{position:absolute;top:5px;right:8px;display:flex;align-items:center;gap:8px}
+.karaoke-stage-parts{display:flex;gap:4px}
+.karaoke-stage-parts span,.karaoke-stage-delivery{
+ display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 4px;
+ border-radius:4px;background:var(--ui-accent);color:var(--ui-on-accent);
+ font-size:11px;font-weight:700;line-height:1;
+}
+.now-playing-lyrics .karaoke-stage-tags + .karaoke-current{padding-inline:52px}
+.now-playing-lyrics .karaoke-stage-tags:has(.karaoke-stage-parts) + .karaoke-current{padding-inline:135px}
+.karaoke-editor .karaoke-vocal-tag,.karaoke-delivery-tag>span{display:inline-flex;align-items:center;justify-content:center;height:22px;min-width:22px;padding:0 5px;border:1px solid var(--ui-border);border-radius:4px;background:var(--ui-raised);color:var(--ui-muted);font-size:11px;font-weight:500;line-height:18px}
+.karaoke-delivery-tag>span,.karaoke-stage-delivery{border-radius:999px}
+.karaoke-delivery-tag input:checked + span,.karaoke-stage-delivery{border-color:var(--ui-text);background:var(--ui-text);color:var(--ui-surface);font-weight:700}
+.karaoke-editor .karaoke-vocal-tag[aria-pressed=true]{
+ border-color:var(--ui-accent);
+ background:var(--ui-accent);
+ color:var(--ui-on-accent);
+ font-weight:700;
+}

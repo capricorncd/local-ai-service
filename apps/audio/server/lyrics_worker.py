@@ -68,14 +68,23 @@ def anchor_lines(text, segments, normalize=lambda value: value):
             mapping[block.a + offset] = block.b + offset
     offset = 0
     anchors = []
+    previous_end = 0.0
     for line, normalized in zip(lines, keys):
         matches = [mapping[i] for i in range(offset, offset + len(normalized)) if i in mapping]
         offset += len(normalized)
         coverage = len(matches) / max(1, len(normalized))
         if not matches or coverage < .55:
             anchors.append(None)
-        else:
-            anchors.append({'text': line, 'start': timing[matches[0]][0], 'end': timing[matches[-1]][1]})
+            continue
+        # Recognition can match two lines to overlapping words. Only the
+        # search window is constrained here; the aligner still estimates timing.
+        start = max(previous_end, timing[matches[0]][0])
+        end = timing[matches[-1]][1]
+        if end <= start:
+            anchors.append(None)
+            continue
+        anchors.append({'text': line, 'start': start, 'end': end})
+        previous_end = end
     return anchors
 
 
@@ -110,6 +119,7 @@ def timeline(segments, language, duration, supplied):
         if words:
             timed = [w for w in words if w['start_ms'] is not None]
             lines.append({'text': ''.join(w['text'] for w in words).strip(),
+                          'vocal_delivery': 'sung',
                           'start_ms': timed[0]['start_ms'] if timed else None,
                           'end_ms': timed[-1]['end_ms'] if timed else None,
                           'needs_review': any(w['needs_review'] for w in words), 'words': words})
@@ -124,7 +134,7 @@ def timeline(segments, language, duration, supplied):
 
 
 def corrected_timeline(original, edits):
-    """Accept timing edits only, retaining trusted text and model metadata."""
+    """Accept timing and vocal-part edits, retaining trusted text/model metadata."""
     import copy
     data = copy.deepcopy(original)
     lines = edits.get('lines') if isinstance(edits, dict) else None
@@ -132,8 +142,30 @@ def corrected_timeline(original, edits):
         raise ValueError('歌词行数不匹配')
     duration = data['duration_ms']
     for line, edit in zip(data['lines'], lines):
-        if not isinstance(edit, dict) or not isinstance(edit.get('words'), list) or len(edit['words']) != len(line['words']):
+        if not isinstance(edit, dict) or not isinstance(edit.get('words'), list) or not edit['words']:
             raise ValueError('歌词字词数不匹配')
+        if 'vocal_parts' in edit:
+            parts = edit['vocal_parts']
+            allowed = ('male', 'female', 'chorus')
+            if not isinstance(parts, list) or len(parts) > 3 or any(not isinstance(part, str) or part not in allowed for part in parts):
+                raise ValueError('声部标记仅支持男、女、合，且必须为数组')
+            line['vocal_parts'] = [part for part in allowed if part in parts]
+        delivery = edit.get('vocal_delivery', line.get('vocal_delivery', 'sung'))
+        if delivery not in ('sung', 'spoken'):
+            raise ValueError('演绎方式必须是唱（sung）或说（spoken）')
+        line['vocal_delivery'] = delivery
+        # Forced alignment may split words differently. Allow only an exact,
+        # lossless regrouping of the saved text, never replacement lyrics.
+        if len(edit['words']) != len(line['words']) or any(
+                isinstance(word, dict) and word.get('text', old['text']) != old['text']
+                for word, old in zip(edit['words'], line['words'])):
+            joined = ''.join(word.get('text', '') for word in edit['words'] if isinstance(word, dict) and isinstance(word.get('text'), str))
+            if joined == ''.join(word['text'] for word in line['words']) and all(
+                    isinstance(word, dict) and isinstance(word.get('text'), str) and word['text'].strip() for word in edit['words']):
+                line['words'] = [{'text': word['text'], 'start_ms': None, 'end_ms': None,
+                                  'probability': None, 'needs_review': True} for word in edit['words']]
+            elif len(edit['words']) != len(line['words']):
+                raise ValueError('重新对齐的字词必须保留原歌词')
         cursor = 0
         for word, timing in zip(line['words'], edit['words']):
             if not isinstance(timing, dict):
@@ -148,15 +180,27 @@ def corrected_timeline(original, edits):
             word.update(start_ms=start, end_ms=end, needs_review=bool(timing.get('needs_review', False)) if changed else word['needs_review'])
             cursor = end
         timed = [w for w in line['words'] if w['start_ms'] is not None]
-        line.update(start_ms=timed[0]['start_ms'] if timed else None,
-                    end_ms=timed[-1]['end_ms'] if timed else None,
+        start, end = edit.get('start_ms'), edit.get('end_ms')
+        if 'end_ms' in edit and end is None and start is not None:
+            if type(start) is not int or not 0 <= start < duration or (timed and start > timed[0]['start_ms']):
+                raise ValueError('歌词行开始时间无效、超出音频时长或晚于字词开始时间')
+            # An unfinished row remains editable; preview fallback is never saved.
+            line.update(start_ms=start, end_ms=None, needs_review=True)
+            continue
+        keep_range = (type(start) is int and type(end) is int and 0 <= start < end <= duration and
+                      (not timed or (start <= timed[0]['start_ms'] and end >= timed[-1]['end_ms'])))
+        line.update(start_ms=start if keep_range else timed[0]['start_ms'] if timed else None,
+                    end_ms=end if keep_range else timed[-1]['end_ms'] if timed else None,
                     needs_review=any(w['needs_review'] for w in line['words']))
     previous = 0
-    for line in data['lines']:
+    previous_index = None
+    for index, line in enumerate(data['lines']):
         if line['start_ms'] is not None:
             if line['start_ms'] < previous:
-                raise ValueError('歌词行时间不可重叠或倒序')
-            previous = line['end_ms']
+                raise ValueError(f'第 {index+1} 行开始时间早于第 {previous_index+1} 行结束时间；请调整标红行或使用自动纠正时间')
+            if line['end_ms'] is not None:
+                previous = line['end_ms']
+                previous_index = index
     data['review_count'] = sum(w['needs_review'] for l in data['lines'] for w in l['words'])
     data['manually_edited'] = True
     return data
@@ -175,7 +219,8 @@ def stamp(ms, kind='srt'):
 def exports(data, output):
     files = []
     # Text exports omit whole lines with unknown timing, preserving JSON for correction.
-    timed = [line for line in data['lines'] if line['words'] and all(w['start_ms'] is not None for w in line['words'])]
+    timed = [line for line in data['lines'] if line['start_ms'] is not None and line['end_ms'] is not None
+             and line['words'] and all(w['start_ms'] is not None and w['end_ms'] is not None for w in line['words'])]
     srt = '\n\n'.join(f"{i+1}\n{stamp(l['start_ms'])} --> {stamp(l['end_ms'])}\n{l['text']}" for i,l in enumerate(timed))
     lrc = '\n'.join(f"[{stamp(l['start_ms'],'lrc')}]{l['text']}\n[{stamp(l['end_ms'],'lrc')}]" for l in timed)
     ass = '[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,56,&H0000FFFF,&H00FFFFFF,&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,2,0,2,70,70,70,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
@@ -197,10 +242,89 @@ def exports(data, output):
     return files
 
 
+def load_realign_model(cfg):
+    import stable_whisper
+    return stable_whisper.load_faster_whisper(cfg['model_dir'], device=cfg['device'],
+                    compute_type='int8' if cfg['device']=='cpu' else 'float16', local_files_only=True)
+
+
+def align_line_words(cfg, request, output, model):
+    """Force the saved line text against only its selected audio, returning draft timing."""
+    import soundfile as sf
+    import numpy as np
+    start, end = request['start_ms'], request['end_ms']
+    if not 0 <= start < end or (end-start)/1000 > cfg['max_duration']:
+        raise RuntimeError('重新对齐区间无效或超过最大处理时长')
+    normalized = output / 'line-normalized.wav'
+    try:
+        subprocess.run([cfg['ffmpeg'], '-nostdin', '-v', 'error', '-y', '-i', request['input_path'],
+                        '-ss', str(start/1000), '-t', str((end-start)/1000), '-map', '0:a:0',
+                        '-vn', '-ar', '16000', '-ac', '1', str(normalized)],
+                       check=True, timeout=300, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        audio, rate = sf.read(str(normalized), dtype='float32')
+        if not len(audio) or not np.isfinite(audio).all() or np.max(np.abs(audio)) < 1e-5:
+            raise RuntimeError('该音频区间没有可对齐的人声信号')
+        duration = len(audio)/rate
+        if abs(duration-(end-start)/1000) > .05:
+            raise RuntimeError('音频区间超出实际音频时长')
+        language = request.get('language')
+        if language in (None, 'auto', 'und'):
+            language = model.transcribe(audio, word_timestamps=False, vad=False, verbose=False).to_dict().get('language')
+        if not language:
+            raise RuntimeError('无法确定歌词语言')
+        text = request['lyrics']
+        aligned = model.align_words(audio, [{'text': text, 'start': 0, 'end': duration}],
+                                    language=language, normalize_text=False, regroup=False, verbose=False)
+        words = [dict(word) for segment in aligned.to_dict().get('segments', []) for word in segment.get('words', [])]
+        joined = ''.join(word.get('word', '') for word in words)
+        if not words or joined.strip() != text.strip():
+            raise RuntimeError('重新对齐结果与原歌词不匹配，原时间已保留')
+        # Preserve whitespace at the saved text's edges as well as its characters.
+        words[0]['word'] = text[:len(text)-len(text.lstrip())] + words[0]['word'].lstrip()
+        words[-1]['word'] = words[-1]['word'].rstrip() + text[len(text.rstrip()):]
+        data = timeline([{'words': words}], language, min(duration, (end-start)/1000), True)
+        if not data['lines'] or not any(word['start_ms'] is not None for word in data['lines'][0]['words']):
+            raise RuntimeError('未返回有效字词时间，原时间已保留')
+        line = data['lines'][0]
+        # A word-alignment result must not override a saved spoken/sung tag.
+        line.pop('vocal_delivery', None)
+        for word in line['words']:
+            if word['start_ms'] is not None:
+                word['start_ms'] += start
+                word['end_ms'] += start
+        line.update(text=request['line_text'], start_ms=start, end_ms=end)
+        return line
+    finally:
+        normalized.unlink(missing_ok=True)
+
+
+def realign_line(cfg, request, output):
+    model = load_realign_model(cfg)
+    result = {'alignment_job_id': request['alignment_job_id'], 'model': 'faster-whisper / stable-ts'}
+    if request.get('operation') == 'realign_lines':
+        lines, errors = [], []
+        for item in request['lines']:
+            index = item['line_index']
+            try:
+                line = align_line_words(cfg, {**item, 'input_path': request['input_path'],
+                                              'language': request.get('language')}, output, model)
+                lines.append({'line_index': index, 'line': line})
+            except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                errors.append({'line_index': index, 'error': str(error)})
+        result.update(lines=lines, errors=errors)
+    else:
+        result.update(line=align_line_words(cfg, request, output, model), line_index=request['line_index'])
+    artifact = output / 'line-alignment.json'
+    artifact.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+    return {**result, 'files': [{'path': str(artifact), 'kind': 'alignment', 'format': 'json'}]}
+
+
 def generate(cfg, request, output):
     issues = check_models(cfg)
     if issues:
         raise RuntimeError('; '.join(issues))
+    if request.get('operation') in ('realign_line','realign_lines'):
+        return realign_line(cfg, request, output)
     import soundfile as sf
     import stable_whisper
     import numpy as np

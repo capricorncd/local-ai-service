@@ -603,6 +603,9 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
             manager.update(job_id, 'succeeded', {**result, 'karaoke': data})
             return manager.job(job_id)
 
+    from .lyrics_realign import register_lyrics_realign
+    register_lyrics_realign(app, manager, secured, response_for)
+
     from .asr_api import register_asr
     register_asr(app, manager, secured, upload_path, upload, response_for)
 

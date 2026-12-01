@@ -1,17 +1,49 @@
 import {useEffect,useRef,useState} from 'react';
 import {Dialog} from '@local-ai/ui';
-import {Download} from 'lucide-react';
+import {Play} from 'lucide-react';
+import {LyricsExportMenu} from './LyricsExportMenu';
 import {KaraokePlayer} from './KaraokePlayer';
+import type {KaraokeEditorHandle} from './KaraokeEditor';
 import type {SongJob} from './MusicSongs';
 import type {Karaoke} from './LyricsPanel';
 import {t} from './i18n';
 type Alignment={id:string;status:string;error?:string;result?:{karaoke?:Karaoke;files:{url:string;kind?:string;format?:string}[]}};
 export function SongLyricsDialog({song,api,base,media,onClose,onContinue}:{song:{job:SongJob;index:number;title:string};api:(path:string,options?:RequestInit)=>Promise<any>;base:string;media:(url:string,name:string,download?:boolean)=>Promise<any>;onClose:()=>void;onContinue?:()=>void|Promise<void>}){
- const[job,setJob]=useState<Alignment|null>(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);const apiRef=useRef(api);apiRef.current=api;
- useEffect(()=>{let alive=true;let timer:ReturnType<typeof setTimeout>;const path=`/v1/music/jobs/${song.job.id}/songs/${song.index}/lyrics`;setError('');setJob(null);
+ const[job,setJob]=useState<Alignment|null>(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
+ const[loading,setLoading]=useState(true),[submitting,setSubmitting]=useState(false);
+ const apiRef=useRef(api);apiRef.current=api;
+ const editorRef=useRef<KaraokeEditorHandle>(null);
+ function requestLeave(proceed:()=>void){
+  if(editorRef.current)editorRef.current.requestLeave(proceed);else proceed();
+ }
+ const nextAction=useRef<{songKey:string;submit:boolean}|null>(null),requestBusy=useRef(false);
+ const songKey=JSON.stringify([song.job.id,song.index]);
+ function request(submit:boolean){if(loading||requestBusy.current)return;requestBusy.current=true;nextAction.current={songKey,submit};setAttempt(n=>n+1);}
+ useEffect(()=>{let alive=true;let timer:ReturnType<typeof setTimeout>;const path=`/v1/music/jobs/${song.job.id}/songs/${song.index}/lyrics`;
+ const submit=nextAction.current?.songKey===songKey&&nextAction.current.submit;nextAction.current=null;
+ requestBusy.current=true;setLoading(true);setSubmitting(!!submit);setError('');setJob(null);
  const poll=async(id:string)=>{try{const j=await apiRef.current('/v1/jobs/'+id);if(!alive)return;setJob(j);if(['queued','running'].includes(j.status))timer=setTimeout(()=>void poll(id),1500);}catch(e){if(alive)setError(String(e));}};
- void(async()=>{try{const existing=await apiRef.current(path);if(!alive)return;const j=existing.job&&!(attempt&&['failed','cancelled'].includes(existing.job.status))?existing.job:await apiRef.current(path,{method:'POST'});if(!alive)return;setJob(j);if(['queued','running'].includes(j.status))timer=setTimeout(()=>void poll(j.id),1500);}catch(e){if(alive)setError(String(e));}})();return()=>{alive=false;clearTimeout(timer);};},[song.job.id,song.index,attempt]);
+ void(async()=>{try{const response=submit?await apiRef.current(path,{method:'POST'}):await apiRef.current(path);if(!alive)return;const j:Alignment|null=submit?response:response.job??null;setJob(j);if(j&&['queued','running'].includes(j.status))timer=setTimeout(()=>void poll(j.id),1500);}catch(e){if(alive)setError(String(e));}finally{if(alive){setLoading(false);setSubmitting(false);requestBusy.current=false;}}})();return()=>{alive=false;clearTimeout(timer);};},[song.job.id,song.index,songKey,attempt]);
  useEffect(()=>{if(job?.result?.karaoke)window.dispatchEvent(new Event('karaoke-updated'));},[job]);
- return <Dialog wide title={`${t('歌词对齐')} · ${song.title}`} onClose={onClose} info={t('歌词时间为模型估计，拖长音和合唱可能需要校正。点击歌词可跳转播放位置。')} footer={<>{(error||job?.status==='failed'||job?.status==='cancelled')&&<button className="button primary" onClick={()=>setAttempt(n=>n+1)}>{t('重试')}</button>}{job?.result?.files.filter(f=>f.kind==='lyrics').map(f=><button key={f.url} className="button light" onClick={()=>void media(f.url,'karaoke.'+f.format,true).catch(e=>setError(String(e)))}><Download size={14}/>{f.format?.toUpperCase()}</button>)}{onContinue&&job?.status==='succeeded'&&job.result?.karaoke&&<button className="button primary" onClick={()=>void onContinue()}>{t('继续发送')}</button>}<button className="button light" onClick={onClose}>{t('关闭')}</button></>}>
- {(error||job?.error)&&<p className="song-error" role="alert">{error||job?.error}</p>}{(!job||['queued','running'].includes(job.status))&&!error&&<p>{t(job?.status==='running'?'正在识别并对齐歌词':'排队中')}</p>}{job?.result?.karaoke&&<KaraokePlayer data={job.result.karaoke} source={song.job.result!.files[song.index].url} api={api} base={base} onSave={async data=>{const updated=await api('/v1/lyrics/jobs/'+job.id+'/timing',{method:'PUT',body:JSON.stringify(data)});setJob(updated);window.dispatchEvent(new Event('karaoke-updated'));}}/>}</Dialog>;
+ const failed=job?.status==='failed'||job?.status==='cancelled';
+ const canRetry=!loading&&(!!error||failed),canExecute=!loading&&!error&&!job;
+ const files=job?.result?.files.filter(f=>f.kind==='lyrics')??[];
+ const canContinue=onContinue&&job?.status==='succeeded'&&job.result?.karaoke;
+ const footer=(canExecute||submitting||canRetry||files.length>0||canContinue)&&<div className="song-lyrics-dialog-actions">
+  {(canExecute||submitting)&&<button type="button" className="button primary" disabled={loading} onClick={()=>request(true)}><Play size={15}/>{t(submitting?'执行中':'执行')}</button>}
+  {canRetry&&<button type="button" className="button primary" onClick={()=>request(failed)}>{t('重试')}</button>}
+  {files.length>0&&<LyricsExportMenu files={files} onExport={f=>void media(f.url,'karaoke.'+f.format,true).catch(e=>setError(String(e)))}/>}
+  {canContinue&&<button className="button primary" onClick={()=>requestLeave(onContinue)}>{t('继续发送')}</button>}
+ </div>;
+ return <Dialog wide title={`${t('歌词对齐')} · ${song.title}`} onClose={()=>requestLeave(onClose)} footer={footer}>
+  {(error||job?.error)&&<p className="song-error" role="alert">{error||job?.error}</p>}
+  {loading&&!error&&<p role="status">{t(submitting?'执行中':'正在加载…')}</p>}
+  {canExecute&&<p>{t('尚未执行歌词对齐')}</p>}
+  {job&&['queued','running'].includes(job.status)&&!error&&<p role="status">{t(job.status==='running'?'正在识别并对齐歌词':'排队中')}</p>}
+  {job?.result?.karaoke&&<KaraokePlayer editorRef={editorRef} alignmentJobId={job.id} data={job.result.karaoke} source={song.job.result!.files[song.index].url} api={api} base={base} dialogActions onSave={async data=>{
+   const updated=await api('/v1/lyrics/jobs/'+job.id+'/timing',{method:'PUT',body:JSON.stringify(data)});
+   setJob(updated);
+   window.dispatchEvent(new Event('karaoke-updated'));
+  }}/>}
+ </Dialog>;
 }

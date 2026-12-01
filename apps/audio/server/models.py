@@ -148,6 +148,24 @@ class LyricsRequest(StrictModel):
     lyrics: str = Field('', max_length=20000)
     language: Literal['auto', 'zh', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'] = 'auto'
 
+class LyricsLineRealignRequest(StrictModel):
+    start_ms: int = Field(strict=True, ge=0)
+    end_ms: int = Field(strict=True, gt=0)
+
+    @model_validator(mode='after')
+    def valid_range(self):
+        if self.end_ms <= self.start_ms:
+            raise ValueError('开始时间必须早于结束时间')
+        return self
+
+class LyricsIndexedRange(LyricsLineRealignRequest):
+    line_index: int = Field(strict=True, ge=0)
+
+
+class LyricsBatchRealignRequest(StrictModel):
+    lines: list[LyricsIndexedRange] = Field(min_length=1)
+
+
 class AsrConfig(LyricsConfig):
     max_duration: int = Field(1800, ge=1, le=7200)
 

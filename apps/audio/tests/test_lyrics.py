@@ -81,6 +81,24 @@ def test_save_timing_persists_exports_and_song_indicator(client, tmp_path):
     assert c.get('/v1/jobs/song').json()['lyrics_indices'] == [0]
     assert c.put('/v1/lyrics/jobs/song/timing', json=edits).status_code == 409
 
+def test_imported_song_alignment_badge_uses_current_successful_result(tmp_path):
+    from server.core import connect
+    manager = Manager(tmp_path)
+    song_ids = ['aligned-import', 'stale-import', 'pending-import', 'plain-import']
+    with connect(manager.db_path) as db:
+        def insert(job_id, service, status, request, result):
+            db.execute('INSERT INTO jobs (id,service,status,created,updated,request,result,error) VALUES (?,?,?,?,?,?,?,?)',
+                       (job_id, service, status, 1, 1, json.dumps(request), json.dumps(result), None))
+        for song_id in song_ids:
+            insert(song_id, 'music', 'succeeded', {'title': song_id, 'import_source': 'suno-library', 'lyrics': 'Hello'}, {'files': []})
+        for song_id, status, stale in [('aligned-import', 'succeeded', False), ('stale-import', 'succeeded', True), ('pending-import', 'running', False)]:
+            insert('lyrics-'+song_id, 'lyrics', status, {'source_job_id': song_id, 'source_audio_index': 0, 'source_audio_stale': stale},
+                   {'karaoke': {'lines': []}} if status=='succeeded' else None)
+    expected = {song_id: [0] if song_id=='aligned-import' else [] for song_id in song_ids}
+    assert {song['id']: song['lyrics_indices'] for song in manager.imported_music()} == expected
+    for song_id, indices in expected.items():
+        assert manager.job(song_id)['lyrics_indices'] == indices
+
 def test_config_migration(tmp_path):
     m=Manager(tmp_path);cfg=m.config.model_dump();cfg.pop('lyrics')
     (tmp_path/'config.json').write_text(json.dumps(cfg))
@@ -88,7 +106,7 @@ def test_config_migration(tmp_path):
 
 @pytest.fixture
 def client(tmp_path,monkeypatch):
-    async def start(self):self.states['lyrics']={'status':'ready','message':'test'}
+    async def start(self, *, background=False):self.states['lyrics']={'status':'ready','message':'test'}
     monkeypatch.setattr(Manager,'start',start)
     app=create_app(tmp_path/'app',token='lyrics-test');captured=[]
     async def submit(name,params):
@@ -137,9 +155,22 @@ def test_line_anchors_skip_instrumental_hallucinations_and_keep_repeats():
     assert anchors==[{'text':'Hello world','start':1.,'end':3.},{'text':'Hello world','start':50.,'end':52.}]
     assert anchor_lines('unrelated missing lyrics',segments)==[None]
 
+def test_line_anchors_are_non_overlapping_for_alignment():
+    from server.lyrics_worker import anchor_lines
+    segments = [{'words': [
+        {'word': 'Hello', 'start': 1.0, 'end': 2.0},
+        {'word': 'world', 'start': 1.8, 'end': 3.0},
+        {'word': 'again', 'start': 2.8, 'end': 3.0},
+    ]}]
+    assert anchor_lines('Hello\nworld\nagain', segments) == [
+        {'text': 'Hello', 'start': 1.0, 'end': 2.0},
+        {'text': 'world', 'start': 2.0, 'end': 3.0},
+        None,
+    ]
+
 def test_song_alignment_link(tmp_path, monkeypatch):
     from server.core import connect
-    async def start(self): self.states['lyrics']={'status':'ready'}
+    async def start(self, *, background=False): self.states['lyrics']={'status':'ready'}
     monkeypatch.setattr(Manager,'start',start)
     app=create_app(tmp_path/'app',token='test')
     m=app.state.manager
