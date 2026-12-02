@@ -17,6 +17,9 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   import {createRoot} from 'react-dom/client';
   import {useState} from 'react';
   import {SongLyricsDialog} from './src/SongLyricsDialog';
+  import {SongLyricsTabs} from './src/SongLyricsTabs';
+  import {SongPlaybackVersions} from './src/SongPlaybackVersions';
+  import {VocalNotePresetsProvider,VocalNotePresetSettings} from './src/VocalNotePresets';
   import '../../packages/ui/src/theme.css';
   import './src/style.css';
   localStorage.setItem('local-ai-ui-language','zh-CN');
@@ -24,6 +27,14 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   const alignment={id:new URLSearchParams(location.search).get('alignment')||'alignment',status:'succeeded',result:{files:['json','lrc','srt','ass'].map(format=>({url:'/karaoke.'+format,kind:'lyrics',format})),karaoke:{duration_ms:10000,lines}}};
   const song={job:{id:'song',result:{files:[{url:'/source.wav'}]}},index:0,title:'Manual timing fixture'};
   const state=new URLSearchParams(location.search).get('state');
+  if(state==='legacy-spacing'){
+   const text='君と　歩く';
+   lines[0]={...lines[0],text,words:[{text,start_ms:1000,end_ms:3500}]};
+   const draft=structuredClone(alignment.result.karaoke);
+   draft.lines[0].words=[{text:'君と',start_ms:1000,end_ms:1900},{text:'歩く',start_ms:2100,end_ms:3500}];
+   draft.lines[1].vocal_note='清唱';
+   localStorage.setItem('local-ai-karaoke-edit-v1:'+alignment.id,JSON.stringify({version:1,draft,values:{}}));
+  }
   if(state==='close-confirm'){
    lines[0].words[0].start_ms+=5;
    localStorage.setItem('local-ai-karaoke-edit-v1:close-confirm',JSON.stringify({
@@ -32,8 +43,21 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   }
   let reads=0,polls=0;
   window.alignmentPosts=0;window.linePosts=[];window.lineReady=false;window.lineFail=false;window.downloads=[];
+  let original='[Verse]\\nOriginal line',defaultVersion='wav';
+  const versionList=()=>({versions:[{id:'wav',name:'Mix.wav'},{id:'mp3',name:'Mix.mp3'}],default:defaultVersion});
   const api=async(route,options)=>{
-   if(route==='/v1/playback')return {url:'/audio.wav'};
+   if(route.endsWith('/lyrics/text')){
+    if(options?.method==='PUT'){window.lyricUpdate=JSON.parse(options.body);original=window.lyricUpdate.lyrics;}
+    return {lyrics:original,sha256:'hash'};
+   }
+   if(route.endsWith('/lyric-translations'))return {translations:[]};
+   if(route.endsWith('/playback-versions'))return versionList();
+   if(route.endsWith('/playback-versions/default')){defaultVersion=JSON.parse(options.body).version;return {default:defaultVersion};}
+   if(route.endsWith('/playback-versions/refresh'))return {...versionList(),versions:[{id:'mp3',name:'Renamed.mp3'}]};
+   if(route==='/v1/playback'){
+    window.editorPlayback=JSON.parse(options.body);
+    return {url:'/audio.wav',duration_ms:window.fixtureDuration||10000};
+   }
    if(route.endsWith('/draft'))return {draft:state==='recovered'?{...alignment.result.karaoke,lines:lines.map((line,i)=>i===0?{...line,start_ms:500,end_ms:3000}:line)}:null};
    if(route.endsWith('/lines/0/realign')){window.linePosts.push(JSON.parse(options.body));return {id:'line-task',status:'queued'};}
    if(route.endsWith('/lines/realign')){window.batchPosts=(window.batchPosts||0)+1;window.batchRequest=JSON.parse(options.body);return {id:'batch-task',status:'queued'};}
@@ -48,7 +72,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
    if(route==='/v1/jobs/line-task'){
     if(window.lineFail)return {status:'failed',error:'Fixture line alignment failed'};
     if(!window.lineReady)return {id:'line-task',status:'running'};
-    const {start_ms,end_ms}=window.linePosts.at(-1),text=lines[0].text;
+    const {start_ms,end_ms,replacement_text}=window.linePosts.at(-1),text=replacement_text||lines[0].text;
     const parts=[text.slice(0,8),text.slice(8,20),text.slice(20)];
     return {id:'line-task',status:'succeeded',result:{line:{...lines[0],start_ms,end_ms,needs_review:false,words:parts.map((text,i)=>({text,start_ms:start_ms+100+i*600,end_ms:start_ms+500+i*600,needs_review:false}))}}};
    }
@@ -65,9 +89,11 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   };
   function Fixture(){
    const [open,setOpen]=useState(true);
+   if(state==='details')return <><SongLyricsTabs jobId="song" index={1} lyrics={original} api={api} onCopy={async()=>{}}/>
+     <SongPlaybackVersions jobId="song" index={1} api={api} play={url=>{window.previewUrl=url;}}/></>;
    return open?<SongLyricsDialog song={song} api={api} base="" media={async(...args)=>{window.downloads.push(args);}} onClose={()=>setOpen(false)}/>:<button onClick={()=>setOpen(true)}>Open fixture</button>;
   }
-  createRoot(document.getElementById('root')).render(<Fixture/>);
+  createRoot(document.getElementById('root')).render(<VocalNotePresetsProvider>{state==='presets'?<VocalNotePresetSettings/>:<Fixture/>}</VocalNotePresetsProvider>);
  `,resolveDir:audioRoot,loader:'tsx'},bundle:true,write:false,outdir:'fixture',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'}});
  const js=Buffer.from(bundled.outputFiles.find(f=>f.path.endsWith('.js')).contents);
  const css=Buffer.from(bundled.outputFiles.find(f=>f.path.endsWith('.css')).contents);
@@ -479,12 +505,47 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.equal(await page.getByRole('alert').count(),0,'Rapid replays stay active and do not surface a stale error');
   await saveAndReopen();
   await page.getByRole('button',{name:'手动校正',exact:true}).waitFor();
+  await page.goto(origin+'/?state=presets');
+  await page.getByText('演绎说明预设',{exact:true}).click();
+  const presetList=page.getByRole('list',{name:'演绎说明预设'});
+  const presetOrder=()=>presetList.locator('li > span').allTextContents();
+  const defaults=await presetOrder();
+  assert.ok(defaults.includes('清唱')&&defaults.includes('钢琴独奏'));
+  const addPreset=page.getByRole('textbox',{name:'添加预设',exact:true});
+  await addPreset.fill('清唱');
+  assert.ok(await page.getByRole('button',{name:'添加预设',exact:true}).isDisabled());
+  await addPreset.fill('尾音颤音');
+  await addPreset.press('Enter');
+  await page.getByRole('button',{name:'编辑「尾音颤音」'}).click();
+  const editPreset=page.getByRole('textbox',{name:'编辑预设'});
+  await editPreset.fill('尾音轻颤');
+  await editPreset.press('Enter');
+  await page.getByRole('button',{name:'上移「尾音轻颤」'}).click();
+  await page.getByRole('button',{name:'下移「清唱」'}).click();
+  await page.getByRole('button',{name:'删除「钢琴独奏」'}).click();
+  const sorted=await presetOrder();
+  assert.equal(sorted[1],'清唱');
+  assert.equal(sorted.at(-2),'尾音轻颤');
+  assert.ok(!sorted.includes('钢琴独奏'));
   await page.goto(origin+'/?state=vocal-parts');
   assert.equal(await page.getByText('歌词时间为模型估计，拖长音和合唱可能需要校正。点击歌词可跳转播放位置。',{exact:true}).count(),0,'The dialog header omits the explanatory paragraph');
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   const voiceGroup=index=>page.getByRole('group',{name:'第 '+(index+1)+' 行声部',exact:true});
   const delivery=(index,name)=>rows.nth(index).getByRole('radiogroup').getByRole('radio',{name,exact:true});
   const previewDelivery=page.locator('.karaoke-player-preview .karaoke-stage-delivery');
+  const note=index=>rows.nth(index).getByRole('combobox',{name:'第 '+(index+1)+' 行演绎补充说明',exact:true});
+  const savedNote='男唱前半句，女唱后半句';
+  assert.equal(await note(0).inputValue(),'');
+  await note(0).click();
+  assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(),sorted);
+  await note(0).fill('轻颤');
+  await note(0).press('ArrowDown');
+  await note(0).press('Enter');
+  assert.equal(await note(0).inputValue(),'尾音轻颤');
+  assert.equal(await page.getByRole('button',{name:'保存',exact:true}).isEnabled(),true);
+  await note(0).fill('');
+  await note(0).press('Escape');
+  assert.equal(await page.getByRole('button',{name:'保存',exact:true}).isDisabled(),true);
   const pressedParts=index=>voiceGroup(index).getByRole('button').evaluateAll(buttons=>buttons.filter(button=>button.getAttribute('aria-pressed')==='true').map(button=>button.textContent));
   const lineRanges=()=>page.locator('.karaoke-time-fields > label > input').evaluateAll(inputs=>inputs.map(input=>input.value));
   assert.equal(await page.locator('.karaoke-vocal-tag[aria-pressed=true]').count(),0,'Unmarked timelines default to no vocal parts');
@@ -510,6 +571,16 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   },parts);
   await seek(2);
   await waitForPreviewParts([]);
+  const wordGradient=()=>page.locator('.karaoke-player-preview .karaoke-word').first().evaluate(el=>getComputedStyle(el).backgroundImage);
+  await page.evaluate(()=>document.documentElement.style.setProperty('--ui-accent','#644189'));
+  assert.ok((await wordGradient()).includes('rgb(100, 65, 137)'),'Unmarked lyrics follow the chosen theme');
+  async function checkPartColor(part, rgb) {
+   assert.ok((await wordGradient()).includes(rgb));
+   for(const locator of [page.locator('.karaoke-stage-parts span').filter({hasText:part}),voiceGroup(0).getByRole('button',{name:part,exact:true})]){
+    const tag=await locator.elementHandle();
+    await page.waitForFunction(({tag,rgb})=>getComputedStyle(tag).backgroundColor===rgb,{tag,rgb},{timeout:3000});
+   }
+  }
   for(let i=0;i<3;i++)assert.equal(await delivery(i,'唱').isChecked(),true,'Legacy lines default to sung');
   await delivery(0,'说').check();
   await delivery(0,'说').click();
@@ -528,6 +599,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await voiceGroup(0).getByRole('button',{name:'男',exact:true}).click();
   assert.deepEqual(await pressedParts(0),['男','合'],'Multiple selection allows combinations');
   await waitForPreviewParts(['男','合']);
+  await checkPartColor('男','rgb(56, 118, 180)');
   await delivery(0,'唱').check();
   assert.equal(await delivery(0,'说').isChecked(),false,'Vocal multiselect leaves delivery exclusive');
   assert.deepEqual(await pressedParts(0),['男','合'],'Changing delivery preserves vocal parts');
@@ -540,20 +612,29 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await voiceGroup(0).getByRole('button',{name:'女',exact:true}).click();
   assert.deepEqual(await pressedParts(0),['女'],'The next single selection replaces a previous combination');
   await waitForPreviewParts(['女']);
+  await checkPartColor('女','rgb(191, 87, 68)');
+  await page.evaluate(()=>document.documentElement.style.setProperty('--vocal-female','#d65169'));
+  await checkPartColor('女','rgb(214, 81, 105)');
   await page.getByRole('button',{name:'清空声部',exact:true}).click();
   await multiSwitch.click();
   await voiceGroup(0).getByRole('button',{name:'男',exact:true}).click();
   await page.getByRole('button',{name:'自动纠正时间',exact:true}).click();
   await delivery(0,'说').check();
+  await note(0).fill(savedNote);
   await voiceGroup(0).getByRole('button',{name:'女',exact:true}).click();
   await page.getByRole('button',{name:'撤销自动纠正',exact:true}).click();
   assert.deepEqual(await pressedParts(0),['男','女'],'Undoing timing correction retains later vocal tag edits');
+  await waitForPreviewParts(['男','女']);
+  assert.ok((await wordGradient()).includes('rgb(100, 65, 137)'),'Mixed voices use the theme color');
   assert.equal(await delivery(0,'说').isChecked(),true,'Undoing timing correction keeps the current delivery');
+  assert.equal(await note(0).inputValue(),savedNote);
+  assert.equal(await note(1).inputValue(),'');
   assert.deepEqual(await lineRanges(),originalRanges,'Vocal changes leave timing intact');
   await page.getByRole('button',{name:'保存',exact:true}).click();
   await page.getByRole('status').filter({hasText:'已保存',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.saved.lines[0].vocal_parts),['male','female']);
   assert.equal(await page.evaluate(()=>window.saved.lines[0].vocal_delivery),'spoken');
+  assert.equal(await page.evaluate(()=>window.saved.lines[0].vocal_note),savedNote);
   await voiceGroup(0).getByRole('button',{name:'女',exact:true}).click();
   await voiceGroup(0).getByRole('button',{name:'合',exact:true}).click();
   assert.deepEqual(await pressedParts(0),['男','合'],'Male plus chorus remains distinct from mixed vocals');
@@ -561,6 +642,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await lineOne.getByRole('button',{name:'第 1 行逐字重新对齐',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.karaoke-edit-line').querySelectorAll('.karaoke-edit-word').length===3);
   assert.deepEqual(await pressedParts(0),['男','合'],'Realigning words keeps vocal metadata');
+  assert.equal(await note(0).inputValue(),savedNote);
   assert.equal(await delivery(0,'说').isChecked(),true);
   await lineOne.getByRole('button',{name:'清除第 1 行字词对齐',exact:true}).click();
   assert.deepEqual(await pressedParts(0),['男','合'],'Clearing word timing keeps vocal metadata');
@@ -587,18 +669,23 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   assert.deepEqual(await pressedParts(1),['男','女'],'Vocal selections survive a failed save and reload');
   assert.equal(await delivery(0,'说').isChecked(),true,'Restoring a draft restores delivery');
+  assert.equal(await note(0).inputValue(),savedNote);
   assert.equal(await rowThree.getByRole('textbox',{name:'第 3 行开始',exact:true}).inputValue(),'00:07.000');
   await saveAndReopen();
   await page.getByRole('button',{name:'手动校正',exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.saved.lines.map(line=>line.vocal_parts)),[['female'],['male','female'],['female']]);
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   assert.deepEqual(await pressedParts(1),['男','女'],'Reopening editing shows saved vocal metadata');
+  assert.equal(await note(0).inputValue(),savedNote,'Reopening editing shows the saved note');
   assert.equal(await delivery(0,'说').isChecked(),true);
   assert.equal(await multiSwitch.getAttribute('aria-checked'),'false','Reopening editing leaves saved combinations intact while defaulting the switch to false');
   await step.selectOption('100');
   await page.goto(origin+'/?alignment=second-alignment');
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   assert.equal(await step.inputValue(),'100','Another song uses the shared step even without a save');
+  await note(0).click();
+  assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(),sorted);
+  await note(0).press('Escape');
   const shiftButton=name=>page.getByRole('button',{name,exact:true});
   const starts=()=>rows.locator('.karaoke-time-fields > label:first-child > input').evaluateAll(inputs=>inputs.map(input=>input.value));
   await shiftButton('整体提前').click();
@@ -731,6 +818,52 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await reopen.waitFor();
   assert.equal(await page.evaluate(()=>window.saved.lines[0].start_ms),1800);
   assert.equal(await page.evaluate(()=>localStorage.getItem('local-ai-karaoke-edit-v1:close-confirm')),null);
+  await page.goto(origin+'/?state=legacy-spacing&alignment=legacy-spacing');
+  await edit.click();
+  await page.getByText('已恢复未保存的歌词校正草稿',{exact:true}).waitFor();
+  await save.click();
+  await page.getByText('已保存',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.saved.lines[0].words.map(w=>[w.text,w.start_ms,w.end_ms])),
+   [['君と',1000,1900],['　歩く',2100,3500]]);
+  assert.equal(await page.evaluate(()=>window.saved.lines[1].vocal_note),'清唱');
+  await page.goto(origin+'/?state=details');
+  await page.getByRole('button',{name:'编辑原歌词'}).click();
+  const originalEditor=page.getByRole('dialog',{name:'编辑原歌词'});
+  await originalEditor.getByRole('textbox').fill('[Verse]\nEdited original');
+  await originalEditor.getByRole('button',{name:'保存'}).click();
+  await page.getByRole('tabpanel').filter({hasText:'Edited original'}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.lyricUpdate),{lyrics:'[Verse]\nEdited original',expected_lyrics_sha256:'hash',recording_only:true});
+  const version=page.locator('.song-playback-version').filter({hasText:'Mix.mp3'});
+  await version.getByRole('button',{name:'试听 Mix.mp3'}).click();
+  assert.equal(await page.evaluate(()=>window.previewUrl),'/v1/music/jobs/song/songs/1/playback-versions/mp3');
+  await version.getByRole('button',{name:'设为默认'}).click();
+  await version.getByText('默认',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'刷新目录'}).click();
+  await page.getByText('Renamed.mp3',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'试听 Renamed.mp3'}).count(),0);
+  await page.goto(origin+'/?alignment=edit-original-line');
+  await edit.click();
+  await page.getByRole('button',{name:'编辑第 1 行歌词'}).click();
+  const lineEditor=page.getByRole('dialog',{name:'编辑第 1 行歌词'});
+  await lineEditor.getByRole('textbox').fill('An edited line for alignment');
+  await lineEditor.getByRole('button',{name:'应用'}).click();
+  await page.reload();
+  await edit.click();
+  await page.locator('.karaoke-edit-line-heading>strong').first().filter({hasText:'An edited line for alignment'}).waitFor();
+  await page.evaluate(()=>window.lineReady=true);
+  await page.getByRole('button',{name:'第 1 行逐字重新对齐'}).click();
+  await page.waitForFunction(()=>window.linePosts.length>0);
+  assert.equal(await page.evaluate(()=>window.linePosts[0].replacement_text),'An edited line for alignment');
+  await save.click();
+  await page.getByText('已保存',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.saved.lines[0].edit_from_text),'I strike a match and watch the night turn blue.');
+  assert.deepEqual(await page.evaluate(()=>window.editorPlayback),{source:'/v1/music/jobs/song/songs/0/playback-versions/default',include_duration:true});
+  await page.evaluate(()=>{
+   window.fixtureDuration=14000;
+   window.dispatchEvent(new CustomEvent('song-playback-files-changed',{detail:'/v1/jobs/song/files/0'}));
+  });
+  await page.locator('.karaoke-toolbar .mono').filter({hasText:'00:14.000'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'编辑第 1 行歌词'}).count(),1);
   assert.deepEqual(errors,[]);
   console.log('Karaoke editor passed: playhead highlight, control contrast, line preview/save; alignment opens without submission, requires Run, blocks duplicate submits, polls progress and separates read retry from task retry.');
  }finally{await browser.close();}

@@ -3,7 +3,8 @@ import type {Karaoke} from './LyricsPanel';
 import {t} from './i18n';
 import {KaraokeEditor,type KaraokeEditorHandle,type RealignRange,type RealignResult} from './KaraokeEditor';
 import {formatLyricTime,playbackWords,stageLineIndex} from './karaokeTiming';
-import {VOCAL_DELIVERIES,VOCAL_PARTS} from './vocalParts';
+import {VOCAL_DELIVERIES,VOCAL_PARTS,vocalTone} from './vocalParts';
+import {recordingSource} from './playbackQueue';
 export function KaraokePlayer({data,source,api,base,onSave,alignmentJobId,editorRef,dialogActions=false}:{onSave?:(data:Karaoke)=>Promise<void>;data:Karaoke;source:string;api:(path:string,options?:RequestInit)=>Promise<any>;base:string;alignmentJobId?:string;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}){
  const [editing,setEditing]=useState(false);
  const [draftPreview,setDraftPreview]=useState<Karaoke|null>(null);
@@ -14,7 +15,34 @@ export function KaraokePlayer({data,source,api,base,onSave,alignmentJobId,editor
  const realignRequest=useRef<AbortController|null>(null);
  useEffect(()=>()=>{realignRequest.current?.abort();},[alignmentJobId]);
  const[preview,setPreview]=useState(''),[error,setError]=useState(''),[time,setTime]=useState(0);
- useEffect(()=>{let alive=true;setPreview('');setError('');setTime(0);apiRef.current('/v1/playback',{method:'POST',body:JSON.stringify({source})}).then(r=>{if(alive)setPreview(base+r.url);}).catch(e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[source,base]);
+ const [audioDuration,setAudioDuration]=useState<number|null>(null);
+ const durationMs=audioDuration??data.duration_ms;
+ useEffect(()=>{
+  let request:AbortController;
+  const linked=source.endsWith('/playback-versions/default');
+  function load(){
+   request?.abort();
+   const controller=new AbortController();
+   request=controller;
+   audio.current?.pause();
+   setPreview('');setError('');setTime(0);setAudioDuration(null);
+   apiRef.current('/v1/playback',{method:'POST',signal:controller.signal,body:JSON.stringify({source,...(linked?{include_duration:true}:{})})})
+    .then(result=>{
+     if(controller.signal.aborted)return;
+     if(result.duration_ms>0)setAudioDuration(result.duration_ms);
+     setPreview(base+result.url);
+    }).catch(error=>{if(!controller.signal.aborted)setError(String(error));});
+  }
+  function changed(event:Event){
+   if((event as CustomEvent<string>).detail===recordingSource(source)){
+    realignRequest.current?.abort();
+    load();
+   }
+  }
+  load();
+  if(linked)window.addEventListener('song-playback-files-changed',changed);
+  return ()=>{request.abort();window.removeEventListener('song-playback-files-changed',changed);};
+ },[source,base]);
  useEffect(()=>{
   const el=audio.current;
   if(!el)return;
@@ -75,9 +103,9 @@ export function KaraokePlayer({data,source,api,base,onSave,alignmentJobId,editor
   const controller=new AbortController();realignRequest.current=controller;
   const options={signal:controller.signal};
   try{
-   const {line_index,start_ms,end_ms}=ranges[0];
+   const {line_index,...bounds}=ranges[0];
    const path=all?'realign':line_index+'/realign';
-   let job=await apiRef.current(`/v1/lyrics/jobs/${alignmentJobId}/lines/${path}`,{...options,method:'POST',body:JSON.stringify(all?{lines:ranges}:{start_ms,end_ms})});
+   let job=await apiRef.current(`/v1/lyrics/jobs/${alignmentJobId}/lines/${path}`,{...options,method:'POST',body:JSON.stringify(all?{lines:ranges}:bounds)});
    while(['queued','running'].includes(job.status)){
     controller.signal.throwIfAborted();
     await new Promise<void>((resolve,reject)=>{
@@ -106,14 +134,14 @@ export function KaraokePlayer({data,source,api,base,onSave,alignmentJobId,editor
    <KaraokeStage data={draftPreview??data} time={time}/>
    {preview&&<audio ref={audio} controls src={preview} onSeeking={e=>setTime(e.currentTarget.currentTime*1000)} onSeeked={e=>setTime(e.currentTarget.currentTime*1000)}/>}
    <div className="karaoke-toolbar">
-    <span className="mono">{formatLyricTime(time)} / {formatLyricTime(data.duration_ms)}</span>
+    <span className="mono">{formatLyricTime(time)} / {formatLyricTime(durationMs)}</span>
     {onSave&&!editing&&<button className="button light" disabled={loadingDraft} onClick={()=>void startEditing()}>{t('手动校正')}</button>}
    </div>
   </div>
   <div className="karaoke-player-content">
    {editing&&onSave
-    ? <KaraokeEditor editorRef={editorRef} recoveryDraft={recoveryDraft} draftId={alignmentJobId} data={data} time={()=>audio.current?audio.current.currentTime*1000:time} playbackTime={time} dialogActions={dialogActions} onDraftChange={setDraftPreview} onPlayLine={preview?playLine:undefined} onRealign={alignmentJobId?realign:undefined} onCancel={finishEditing} onSave={onSave}/>
-    : <div className="karaoke-transcript">{data.lines.map((l,i)=><button key={i} className={'karaoke-seek '+(active===i?'active':'')} disabled={l.start_ms===null||!preview} onClick={()=>{if(audio.current&&l.start_ms!==null){audio.current.currentTime=l.start_ms/1000;setTime(l.start_ms);}}}><small>{l.start_ms===null?'—':formatLyricTime(l.start_ms)}</small>{l.text}</button>)}</div>}
+    ? <KaraokeEditor editorRef={editorRef} recoveryDraft={recoveryDraft} draftId={alignmentJobId} data={data} durationMs={durationMs} time={()=>audio.current?audio.current.currentTime*1000:time} playbackTime={time} dialogActions={dialogActions} onDraftChange={setDraftPreview} onPlayLine={preview?playLine:undefined} onRealign={alignmentJobId?realign:undefined} onCancel={finishEditing} onSave={onSave}/>
+    : <div className="karaoke-transcript">{data.lines.map((l,i)=><button key={i} data-vocal-tone={vocalTone(l.vocal_parts)} className={'karaoke-seek '+(active===i?'active':'')} disabled={l.start_ms===null||!preview} onClick={()=>{if(audio.current&&l.start_ms!==null){audio.current.currentTime=l.start_ms/1000;setTime(l.start_ms);}}}><small>{l.start_ms===null?'—':formatLyricTime(l.start_ms)}</small>{l.text}</button>)}</div>}
   </div>
  </div>;
 }
@@ -126,13 +154,13 @@ export function KaraokeStage({data,time}:{data:Karaoke;time:number}) {
  return <div className="karaoke-stage">
   {line&&<div className="karaoke-stage-tags">
    {parts.length>0&&<div className="karaoke-stage-parts" role="group" aria-label={t('声部')}>
-    {parts.map(([part,label,title])=><span key={part} title={t(title)}>{t(label)}</span>)}
+    {parts.map(([part,label,title])=><span key={part} data-vocal-tone={part} title={t(title)}>{t(label)}</span>)}
    </div>}
    <span className="karaoke-stage-delivery">{t(VOCAL_DELIVERIES[line.vocal_delivery??'sung'])}</span>
   </div>}
-  <div className="karaoke-current">{line?playbackWords(line).map((w,i)=>{
+  <div className="karaoke-current" data-vocal-tone={vocalTone(line?.vocal_parts)}>{line?playbackWords(line).map((w,i)=>{
    const progress=w.start_ms===null||w.end_ms===null?0:Math.max(0,Math.min(1,(time-w.start_ms)/Math.max(1,w.end_ms-w.start_ms)))*100;
-   return <span key={i} className="karaoke-word" style={{backgroundImage:`linear-gradient(to right, var(--karaoke-accent) ${progress}%, var(--karaoke-muted) ${progress}%)`}}>{w.text}</span>;
+   return <span key={i} className="karaoke-word" style={{backgroundImage:`linear-gradient(to right, var(--vocal-ink, var(--karaoke-accent)) ${progress}%, var(--karaoke-muted) ${progress}%)`}}>{w.text}</span>;
   }):t(next>=0?'间奏':'播放结束')}</div>
   <div className="karaoke-next">{next>=0?data.lines[next].text:'\u00a0'}</div>
  </div>;

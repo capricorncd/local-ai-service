@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import {AutocompleteSelect, Dialog} from '@local-ai/ui';
 import {Copy, Loader2, Pencil, Plus, Trash2} from 'lucide-react';
 import {locale, t} from './i18n';
+import {notifyLyricsChanged} from './songLyricsText';
 
 type Api = (path: string, options?: RequestInit) => Promise<any>;
 type Translation = {language: string; lyrics: string; created: number; updated: number};
@@ -31,6 +32,9 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
     const [error, setError] = useState('');
     const [attempt, setAttempt] = useState(0);
     const [action, setAction] = useState<Action | null>(null);
+    const [editOriginal,setEditOriginal]=useState(false);
+    const [original,setOriginal]=useState(lyrics);
+    useEffect(()=>setOriginal(lyrics),[lyrics,jobId,index]);
     const apiRef = useRef(api);
     apiRef.current = api;
     const route = '/v1/music/jobs/' + encodeURIComponent(jobId) + '/songs/' + index + '/lyric-translations';
@@ -62,7 +66,7 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
         }
     }, [translationRequest?.id, loading, error, translations]);
     const selected = translations.find(item => item.language === active);
-    const text = selected?.lyrics ?? lyrics;
+    const text = selected?.lyrics ?? original;
     const tabs = [{language: '', label: t('原文')}, ...translations.map(item => ({language: item.language, label: languageName(item.language)}))];
     return <section ref={sectionRef} className="song-details-section song-lyrics-section" aria-label={t('歌词')} onKeyDown={event => {
         if (event.key === 'Escape' && (event.target as HTMLElement).closest('dialog')) event.stopPropagation();
@@ -87,7 +91,7 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
                 setActive(tabs[next].language);
                 const target = event.currentTarget.closest('.song-lyrics-tabs')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
                 target?.focus(); target?.scrollIntoView({block: 'nearest', inline: 'nearest'});
-            }}>{tab.label}</button>{tab.language && <span className="song-lyrics-tab-actions"><button type="button" className="song-lyrics-tab-action" title={t('修改翻译')} aria-label={t('修改翻译') + ' ' + tab.label} onClick={() => {
+            }}>{tab.label}</button>{!tab.language&&<button type="button" className="song-lyrics-tab-action" title={t('编辑原歌词')} aria-label={t('编辑原歌词')} onClick={()=>{setActive('');setEditOriginal(true);}}><Pencil size={13}/></button>}{tab.language && <span className="song-lyrics-tab-actions"><button type="button" className="song-lyrics-tab-action" title={t('修改翻译')} aria-label={t('修改翻译') + ' ' + tab.label} onClick={() => {
                 const translation = translations.find(item => item.language === tab.language);
                 if (translation) { setActive(tab.language); setNotice(''); setAction({kind: 'edit', translation}); }
             }}><Pencil size={13}/></button><button type="button" className="song-lyrics-tab-action" title={t('删除翻译')} aria-label={t('删除翻译') + ' ' + tab.label} onClick={() => {
@@ -100,6 +104,9 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
         <div role="tabpanel" id={id + '-panel'} aria-labelledby={id + '-' + active} tabIndex={0}>
             <p lang={selected?.language} className={'song-details-text song-details-lyrics' + (!text ? ' muted' : '')}>{text || t('未保存歌词')}</p>
         </div>
+        {editOriginal&&<OriginalLyricsDialog api={api} route={'/v1/music/jobs/'+encodeURIComponent(jobId)+'/songs/'+index+'/lyrics/text'} onClose={()=>setEditOriginal(false)} onSaved={value=>{
+            setOriginal(value);setEditOriginal(false);notifyLyricsChanged(jobId);
+        }}/>}
         {action && <TranslationDialog action={action} translations={translations} route={route} api={api} onClose={() => setAction(null)} onSaved={value => {
             setTranslations(current => current.some(item => item.language === value.language) ? current.map(item => item.language === value.language ? value : item) : [...current, value]);
             setActive(value.language); setAction(null);
@@ -108,6 +115,35 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
             setActive(''); setAction(null);
         }}/>}
     </section>;
+}
+
+function OriginalLyricsDialog({api,route,onClose,onSaved}:{api:Api;route:string;onClose:()=>void;onSaved:(value:string)=>void}){
+    const [source,setSource]=useState<{lyrics:string;sha256:string}|null>(null);
+    const [text,setText]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+    const apiRef=useRef(api);apiRef.current=api;
+    useEffect(()=>{
+        const controller=new AbortController();
+        apiRef.current(route,{signal:controller.signal}).then(value=>{
+            if(!controller.signal.aborted){setSource(value);setText(value.lyrics);}
+        }).catch(error=>{if(!controller.signal.aborted)setError(String(error));});
+        return ()=>controller.abort();
+    },[route]);
+    async function save(){
+        if(!source||busy)return;
+        setBusy(true);setError('');
+        try{
+            const result=await api(route,{method:'PUT',body:JSON.stringify({lyrics:text,expected_lyrics_sha256:source.sha256,recording_only:true})});
+            onSaved(result.lyrics);
+        }catch(error){setError(String(error));setBusy(false);}
+    }
+    return <Dialog wide title={t('编辑原歌词')} onClose={()=>{if(!busy)onClose();}} footer={<>
+        <button type="button" className="button light" disabled={busy} onClick={onClose}>{t('取消')}</button>
+        <button type="button" className="button primary" disabled={busy||!source||!text.trim()||text===source.lyrics} onClick={()=>void save()}>{t('保存')}</button>
+    </>}>
+        {error&&<p className="song-error" role="alert">{error}</p>}
+        {!source&&!error&&<p role="status">{t('正在加载…')}</p>}
+        {source&&<label className="song-translation-form">{t('原歌词')}<textarea autoFocus rows={16} maxLength={20000} disabled={busy} value={text} onChange={event=>setText(event.target.value)}/></label>}
+    </Dialog>;
 }
 
 function TranslationDialog({action, translations, route, api, onClose, onSaved, onDeleted}: {

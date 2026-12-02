@@ -66,7 +66,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
         const song=songs.find(s=>url.pathname.includes('/songs/'+s.job_id+'/'));
         assert.ok(song);
         if(url.pathname.endsWith('/cover'))return route.fulfill({contentType:'image/png',body:png});
-        if(url.pathname.endsWith('/lyrics'))return route.fulfill({json:song.job_id==='one'?{lyrics:lyricLines.map(l=>l.text).join('\n'),lines:lyricLines,translations:[{language:'zh-cn',lyrics:lyricLines.map((_,i)=>`中文译文 ${i+1}`).join('\n')},{language:'ja',lyrics:'行数が異なる翻訳'}]}:{lyrics:'Plain first line\nPlain second line',lines:[],translations:twoTranslations}});
+        if(url.pathname.endsWith('/lyrics'))return route.fulfill({json:song.job_id==='one'?{lyrics:lyricLines.map(l=>l.text).join('\n'),lines:lyricLines.map((line,i)=>i===0?{...line,vocal_parts:['female']}:line),vocal_colors:{female:'#d65169',male:'#3876b4'},translations:[{language:'zh-cn',lyrics:lyricLines.map((_,i)=>`中文译文 ${i+1}`).join('\n')},{language:'ja',lyrics:'行数が異なる翻訳'}]}:{lyrics:'Plain first line\nPlain second line',lines:[],translations:twoTranslations}});
         if(url.pathname.endsWith('/annotation')){Object.assign(song,request.postDataJSON());return route.fulfill({json:{rating:song.rating,favorite:song.favorite}});}
         if(url.pathname.endsWith('/playback')){playbackCount++;return route.fulfill({json:{url:'/mobile/stream/fixture-'+playbackCount}});}
         if(url.pathname.endsWith('/played')){played.push(song.job_id);return route.fulfill({json:{played_indices:[0]}});}
@@ -149,6 +149,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     await page.evaluate(()=>{const a=document.querySelector('audio');a.currentTime=1.2;a.dispatchEvent(new Event('timeupdate'));});
     await page.waitForFunction(()=>document.querySelector('.mobile-lyric-line.active>span')?.textContent==='Original line 1',{},{timeout:5000}).catch(async error=>{console.error(await page.evaluate(()=>({time:document.querySelector('audio').currentTime,duration:document.querySelector('audio').duration,ready:document.querySelector('audio').readyState,active:document.querySelector('.mobile-lyric-line.active')?.textContent})));throw error;});
     assert.equal(await lyricPanel.locator('.mobile-lyric-line.active>small').innerText(),'中文译文 1');
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('.mobile-lyric-line.active')).color==='rgb(214, 81, 105)');
     await lyricPanel.getByRole('button',{name:'跳转到歌词：Original line 7',exact:true}).click();
     assert.ok(Math.abs(await page.locator('audio').evaluate(a=>a.currentTime)-13)<.2);
     await lyricPanel.locator('.mobile-lyrics-scroll').dispatchEvent('touchstart');
@@ -267,6 +268,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     const desktop=await browser.newContext({viewport:{width:1440,height:1000},permissions:['clipboard-read','clipboard-write']});
     const desktopJobs=[1,2].map(n=>({id:'cover-'+n,service:'music',status:'succeeded',created:n,error:null,request:{title:'Cover '+n,count:1},song_metadata:{'0':{title:'Cover '+n,group:'Album',notes:''}},song_languages:{'0':n===1?'ja':'en'},result:{files:[{title:'Cover '+n,path:'fixture.wav',url:`/v1/jobs/cover-${n}/files/0`,duration:125}]}}));
     let coverRows=[],selectedCover=null;
+    let vocalColors={female:'#bf5744',male:'#3876b4'};
     const collectionMarks=new Map();
     const coverState=()=>({covers:coverRows.map(r=>({...r,is_selected:r.id===selectedCover})),selected_id:selectedCover,album_cover:'data:image/png;base64,'+png.toString('base64'),effective_source:selectedCover?'song':'album'});
     let accessToken='phone-first';
@@ -297,6 +299,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
       }else if(url.pathname==='/v1/music/jobs/cover-1/songs/0/language'){
         const language=route.request().postDataJSON().language||'ja';desktopJobs[0].song_languages['0']=language;json={language,source:'manual'};
       }else if(url.pathname.endsWith('/lyric-translations'))json={translations:[]};
+      else if(url.pathname.endsWith('/playback-versions'))json={default:null,versions:[]};
       else if(url.pathname==='/v1/music/workspaces/Album/songs')json=[{job_id:'cover-1',song_index:0,title:'Cover 1',position:0,is_lead:false}];
       else if(url.pathname==='/v1/music/albums')json=[{name:'Album',title:'Album release',count:1,created:1},{name:'Other',title:'Other release',count:0,created:2}];
       else if(url.pathname==='/v1/music/collections/annotations')json={annotations:[...collectionMarks.values()]};
@@ -310,8 +313,9 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
       else if(url.pathname==='/v1/playback')json={url:'/fixture-desktop-audio'};
       else if(url.pathname==='/v1/jobs/cover-1')json=desktopJobs[0];
       else if(url.pathname==='/v1/music/jobs/cover-1/songs/0/played')json={played_indices:[0]};
-      else if(url.pathname==='/v1/music/jobs/cover-1/songs/0/lyrics')json={job:{id:'desktop-alignment',service:'lyrics',status:'succeeded',result:{files:[],karaoke:{duration_ms:125000,lines:lyricLines.map(line=>({...line,words:[{text:line.text,start_ms:line.start_ms,end_ms:line.end_ms}]}))}}}};
-      else if(url.pathname==='/v1/config')json=Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
+      else if(url.pathname==='/v1/music/jobs/cover-1/songs/0/lyrics')json={job:{id:'desktop-alignment',service:'lyrics',status:'succeeded',result:{files:[],karaoke:{duration_ms:125000,lines:lyricLines.map((line,i)=>({...line,vocal_parts:i===0?['female']:[],words:[{text:line.text,start_ms:line.start_ms,end_ms:line.end_ms}]}))}}}};
+      else if(url.pathname==='/v1/config')json={...Object.fromEntries(Object.keys(services).map(name=>[name,{}])),vocal_colors:vocalColors};
+      else if(url.pathname==='/v1/config/vocal-colors' && route.request().method()==='PUT')json=vocalColors=route.request().postDataJSON();
       else if(url.pathname==='/v1/jobs'||url.pathname==='/v1/music/library')json=desktopJobs;
       else if(url.pathname==='/v1/music/workspaces')json=['Album','Other'];
       else if(['/v1/music/imports','/v1/voices'].includes(url.pathname))json=[];
@@ -333,6 +337,21 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     const phoneBounds=await phoneEntry.boundingBox();
     const configBounds=await desktopPage.locator('header').getByRole('button',{name:'配置',exact:true}).boundingBox();
     assert.ok(phoneBounds.x+phoneBounds.width<=configBounds.x,'Phone entry sits to the left of configuration in the app header');
+    const configEntry=desktopPage.locator('header').getByRole('button',{name:'配置',exact:true});
+    await configEntry.click();
+    await desktopPage.getByRole('tab',{name:'设置',exact:true}).click();
+    const femaleColor=desktopPage.getByLabel('女声',{exact:true});
+    assert.equal(await femaleColor.inputValue(),'#bf5744');
+    await femaleColor.fill('#d65169');
+    await desktopPage.getByRole('button',{name:'保存配置'}).click();
+    await desktopPage.waitForFunction(()=>document.querySelector('.app').style.getPropertyValue('--vocal-female')==='#d65169');
+    await desktopPage.getByRole('button',{name:'关闭',exact:true}).click();
+    await configEntry.click();
+    await desktopPage.getByRole('tab',{name:'服务配置'}).press('ArrowRight');
+    assert.equal(await femaleColor.inputValue(),'#d65169');
+    await desktopPage.getByRole('button',{name:'恢复默认颜色'}).click();
+    assert.equal(await femaleColor.inputValue(),'#bf5744');
+    await desktopPage.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(await desktopPage.locator('.music-song-panel').getByRole('button',{name:'手机访问',exact:true}).count(),0);
     await phoneEntry.click();
     const dialog=desktopPage.getByRole('dialog',{name:'手机访问',exact:true});
@@ -498,6 +517,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     await desktopPage.waitForFunction(()=>document.querySelector('.audio-player audio')?.readyState>=3);
     await mainAudio.evaluate(el=>{el.pause();el.currentTime=1.2;el.dispatchEvent(new Event('timeupdate'));});
     await mainLyrics.locator('.karaoke-current').filter({hasText:'Original line 1'}).waitFor();
+    assert.ok((await mainLyrics.locator('.karaoke-word').first().evaluate(el=>getComputedStyle(el).backgroundImage)).includes('rgb(214, 81, 105)'));
     const assertMainPlayerLayout=async()=>{
       const bounds=await mainPlayer.evaluate(player=>{
         const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};

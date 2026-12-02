@@ -1,0 +1,8 @@
+[data-vocal-tone="female"] {
+  --vocal-ink: var(--vocal-female, #bf5744);
+  --vocal-on-ink: var(--vocal-on-female, white);
+}
+[data-vocal-tone="male"] {
+  --vocal-ink: var(--vocal-male, #3876b4);
+  --vocal-on-ink: var(--vocal-on-male, white);
+}

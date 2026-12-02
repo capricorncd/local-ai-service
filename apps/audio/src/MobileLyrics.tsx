@@ -1,3 +1,4 @@
+import {vocalColorStyle,vocalTone} from './vocalParts';
 import {Select} from '../../../packages/ui/src/Select';
 import {useEffect,useMemo,useRef,useState,type CSSProperties,type RefObject} from 'react';
 import {ChevronDown,Disc3,LocateFixed,RefreshCw} from 'lucide-react';
@@ -57,7 +58,7 @@ export function MobileLyrics({song,cover,audio,api,onClose,onOpenWorkspace}:{son
         container.scrollTo({top:Math.max(0,top),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
     },[scrollIndex,following,resume,paired,selected?.language]);
     function selectLanguage(value:string){setLanguage(value);try{localStorage.setItem(preferenceKey,value);}catch{}}
-    return <section className="mobile-lyrics-panel" aria-label="歌曲歌词" style={{'--mobile-lyric-cover':cover?`url("${cover}")`:'none'} as CSSProperties}>
+    return <section className="mobile-lyrics-panel" aria-label="歌曲歌词" style={{...vocalColorStyle(data?.vocal_colors),'--mobile-lyric-cover':cover?`url("${cover}")`:'none'} as CSSProperties}>
         <div className="mobile-lyrics-heading"><button className="mobile-lyrics-workspace" aria-label={'查看工作区歌曲：'+(song.workspace||'未分组')} onClick={onOpenWorkspace}>{song.workspace||'未分组'}</button><button ref={close} className="mobile-icon" aria-label="收起歌词" onClick={onClose}><ChevronDown/></button></div>
         <div className="mobile-lyrics-body"><div className="mobile-lyrics-record"><div className="mobile-lyrics-art">{cover?<img src={cover} alt={song.workspace+' 专辑封面'}/>:<Disc3 strokeWidth={.7}/>}</div><div className="mobile-lyrics-record-info"><h2>{song.title}</h2></div></div><div className="mobile-lyrics-reading">
         <div className="mobile-lyrics-tools"><label>{selected?'原文＋':''}<Select aria-label="歌词翻译" disabled={!data||!!error} value={selected?.language||''} onChange={e=>selectLanguage(e.target.value)}>{!data?<option value="">正在读取…</option>:data.translations.length?data.translations.map(item=><option key={item.language} value={item.language}>{translationLanguageName(item.language)}</option>):<option value="">仅原文</option>}</Select></label><button className={following?'following':''} aria-pressed={following} disabled={!timed} onClick={()=>{setFollowing(true);setResume(n=>n+1);}}><LocateFixed size={15}/>{following?'跟随播放':'回到当前歌词'}</button></div>
@@ -65,7 +66,7 @@ export function MobileLyrics({song,cover,audio,api,onClose,onOpenWorkspace}:{son
         {error&&<div className="mobile-lyrics-notice" role="alert"><p>{error}</p><button onClick={()=>setAttempt(n=>n+1)}><RefreshCw size={15}/>重试</button></div>}
         {selected&&!paired&&translated.length>0&&<p className="mobile-lyrics-notice">译文行数与原文不同，已在原文下方单独显示。</p>}
         <div className="mobile-lyrics-scroll" ref={viewport} tabIndex={0} aria-label="歌词内容" onTouchStart={()=>setFollowing(false)} onWheel={()=>setFollowing(false)} onKeyDown={e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(e.key))setFollowing(false);}}>
-            {lines.map((line,index)=><button ref={node=>{rows.current[index]=node;}} key={index} className={'mobile-lyric-line '+(active===index?'active':'')} aria-current={active===index?'true':undefined} disabled={line.start_ms===null} aria-label={line.start_ms===null?undefined:'跳转到歌词：'+line.text} onClick={()=>{if(audio.current&&line.start_ms!==null){audio.current.currentTime=line.start_ms/1000;setTime(line.start_ms);setFollowing(true);setResume(n=>n+1);}}}><span>{line.text}</span>{paired&&<small lang={selected?.language}>{translated[index]}</small>}</button>)}
+            {lines.map((line,index)=><button ref={node=>{rows.current[index]=node;}} key={index} data-vocal-tone={vocalTone(line.vocal_parts)} className={'mobile-lyric-line '+(active===index?'active':'')} aria-current={active===index?'true':undefined} disabled={line.start_ms===null} aria-label={line.start_ms===null?undefined:'跳转到歌词：'+line.text} onClick={()=>{if(audio.current&&line.start_ms!==null){audio.current.currentTime=line.start_ms/1000;setTime(line.start_ms);setFollowing(true);setResume(n=>n+1);}}}><span>{line.text}</span>{paired&&<small lang={selected?.language}>{translated[index]}</small>}</button>)}
             {selected&&!paired&&translated.length>0&&<div className="mobile-lyrics-unpaired" lang={selected.language}><h3>{translationLanguageName(selected.language)}译文</h3><p>{selected.lyrics}</p></div>}
             {data&&!lines.length&&!translated.length&&<div className="mobile-empty">暂无歌词，可能是纯音乐，或尚未保存歌词。</div>}
         </div></div></div>

@@ -1,6 +1,9 @@
+import {recordingLyrics} from './songLyricsText';
 import {MobileAccessDialog} from './MobileAccessDialog';
 import {MusicAnalysisPanel, type AnalysisTarget} from './MusicAnalysisPanel';
 import {LyricsTranslationApi} from './LyricsTranslationApi';
+import {ServiceConfigDialog} from './ServiceConfigDialog';
+import {vocalColorStyle, type VocalColors} from './vocalParts';
 import {SongStoryDialog} from './SongStoryDialog';
 import {SongLyricsDialog} from './SongLyricsDialog';
 import {NowPlayingLyrics} from './NowPlayingLyrics';
@@ -16,9 +19,10 @@ import {InfoTip} from './InfoTip';
 import {ApiReadyContext} from './ApiReadyContext';
 import {AppearanceSettings,initializeTheme} from '../../../packages/ui/src/index';
 import {installExclusivePlayback, pauseOtherAudio} from './exclusivePlayback';
-import {nextTrack,type PlaybackMode,type PlaybackTrack} from './playbackQueue';
+import {nextTrack,recordingSource,type PlaybackMode,type PlaybackTrack} from './playbackQueue';
 import {useDraft, useDraftFile} from './useDraft';
 import {MusicPresets} from './MusicPresets';
+import {VocalNotePresetsProvider,VocalNotePresetSettings} from './VocalNotePresets';
 import {ReferenceMedia, uploadReference} from './ReferenceMedia';
 import {RevealFileButton} from './RevealFileButton';
 import {PlaybackContext, PlaybackLoadingContext, PlaybackHistoryContext, PlaybackMark} from './PlaybackMark';
@@ -37,7 +41,7 @@ import { MusicSongs, type SongDeleteMode, type SongJob } from './MusicSongs';
 import { AukEditor } from './AukEditor';
 type ServiceName = 'music' | 'denoise' | 'separation' | 'sfx' | 'tts' | 'vc' | 'auk' | 'lyrics' | 'asr' | 'library';
 type Page = 'overview' | ServiceName | 'jobs' | 'api' | 'logs' | 'settings' | 'analysis';
-type Config = Record<ServiceName, Record<string, string | number | boolean>>;
+type Config = Record<ServiceName, Record<string, string | number | boolean>> & {vocal_colors?: VocalColors};
 type ServiceState = {
     status: string;
     message: string;
@@ -323,7 +327,7 @@ function App() {
                 abc = (await api(score.url)).abc;
             setMusicReference(null);
             setSongTitle(title.slice(0, 120));
-            setLyrics(String(r.lyrics || ''));
+            setLyrics(recordingLyrics(r,index));
             setStyle(String(r.style || ''));
             setVocalGender(String(r.vocal_gender || 'default'));
             setMusicMinutes(r.max_duration ? String(Number(r.max_duration)/60) : '');
@@ -416,8 +420,23 @@ function App() {
         setBusy('');
     } }
     async function restart(name: ServiceName) { await act('restart-' + name, async () => { await api(`/v1/services/${name}/restart`, { method: 'POST' }); setStatus(await api('/v1/status')); setEditedConfigFields(previous=>new Set([...previous].filter(key=>!key.startsWith(name+':')))); notify(t("{0}配置已重新检查", names[name])); }); }
-    async function saveConfig() { if (!config)
-        return; await act('save', async () => { await api('/v1/config', { method: 'PUT', body: JSON.stringify(config) }); setDirty(false); setStatus(await api('/v1/status')); notify(t("已保存，点击对应服务的重启按钮生效")); }); }
+    async function saveConfig() {
+        if (!config) return;
+        const {vocal_colors: _colors, ...services} = config;
+        await act('save', async () => {
+            await api('/v1/config', {method:'PUT', body:JSON.stringify(services)});
+            setDirty(false);
+            setStatus(await api('/v1/status'));
+            notify(t('已保存，点击对应服务的重启按钮生效'));
+        });
+    }
+    async function saveVocalColors(colors: VocalColors) {
+        await act('save-vocal-colors', async () => {
+            const saved: VocalColors = await api('/v1/config/vocal-colors', {method:'PUT', body:JSON.stringify(colors)});
+            setConfig(previous => previous ? {...previous, vocal_colors:saved} : previous);
+            notify(t('已保存'));
+        });
+    }
     async function loadSounds() { const [s, c] = await Promise.all([api(`/v1/sounds?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}&offset=${offset}`), api('/v1/categories')]); setSounds(s.items); setTotal(s.total); setCategories(c); }
     useEffect(() => { if (page === 'library' && online && status?.services.library.status === 'ready') {
         const t = setTimeout(() => { loadSounds().catch(e => notify(String(e))); }, 250);
@@ -427,8 +446,9 @@ function App() {
         api('/v1/logs').then(setLogs).catch(e => notify(String(e))); }, [page, online, jobs]);
     const markingPlayed = useRef(new Set<string>());
     async function markMusicPlayed(source: string) {
+        source=recordingSource(source);
         const job = jobs.find(j => j.service === 'music' && j.result?.files.some(f => f.url === source));
-        const imported = source.match(/^\/v1\/jobs\/(suno-[^/]+)\/files\/(\d+)$/);
+        const imported = source.match(/^\/v1\/jobs\/((?:suno-|import-)[^/]+)\/files\/(\d+)$/);
         if (!job && !imported) return;
         const jobId = job?.id || imported![1];
         const index = job ? job.result!.files.findIndex(f => f.url === source) : Number(imported![2]);
@@ -453,21 +473,32 @@ function App() {
             setPlayingUrl(null);
         }
     }), []);
+    const reloadPlayback=useRef(new Set<string>());
+    useEffect(()=>{
+        const changed=(event:Event)=>reloadPlayback.current.add((event as CustomEvent<string>).detail);
+        window.addEventListener('song-playback-files-changed',changed);
+        return ()=>window.removeEventListener('song-playback-files-changed',changed);
+    },[]);
     async function media(url: string, name: string, download = false, queue?:PlaybackTrack[]) {
         if(!download){
-            const contextQueue=page==='library'?sounds.map(sound=>({url:sound.url,name:sound.name})):jobs.filter(job=>page==='jobs'||job.service===page).flatMap(job=>(job.result?.files||[]).flatMap((file,index)=>job.deleted_indices?.includes(index)?[]:[{url:file.url,name:file.title||file.path.split(/[\\/]/).pop()||name}]));
+            const contextQueue:PlaybackTrack[]=page==='library'
+                ?sounds.map(sound=>({url:sound.url,name:sound.name}))
+                :jobs.filter(job=>page==='jobs'||job.service===page).flatMap(job=>(job.result?.files||[]).flatMap((file,index)=>
+                    job.deleted_indices?.includes(index)?[]:[{url:file.url,name:file.title||file.path.split(/[\\/]/).pop()||name,
+                        songDefault:job.service==='music'&&!['analyze','transcribe'].includes(String(job.request.operation))}]));
             playbackQueue.current=queue||(contextQueue.some(track=>track.url===url)?contextQueue:[{url,name}]);
             playbackRequest.current?.abort();
             const controller=new AbortController();playbackRequest.current=controller;
             try{
-                if(player?.source===url&&audioRef.current&&!audioRef.current.error){
+                const reload=reloadPlayback.current.delete(recordingSource(url));
+                if(!reload&&player?.source===url&&audioRef.current&&!audioRef.current.error){
                     setLoadingAudio(null);
                     if(audioRef.current.paused){pauseOtherAudio(audioRef.current);await audioRef.current.play();}else audioRef.current.pause();
                     return;
                 }
                 pauseOtherAudio(null);setPlayingUrl(null);setLoadingAudio(url);
                 const c=connRef.current;if(!c)throw Error(t('API 服务尚未连接'));
-                const response=await fetch(c.base+'/v1/playback',{method:'POST',headers:{Authorization:`Bearer ${c.token}`,'Content-Type':'application/json'},body:JSON.stringify({source:url}),signal:controller.signal});
+                const response=await fetch(c.base+'/v1/playback',{method:'POST',headers:{Authorization:`Bearer ${c.token}`,'Content-Type':'application/json'},body:JSON.stringify({source:url,...(playbackQueue.current.some(track=>track.url===url&&track.songDefault)?{song_default:true}:{})}),signal:controller.signal});
                 if(!response.ok)throw Error(t('音频文件获取失败'));
                 const link=await response.json();
                 if(!controller.signal.aborted)setPlayer({url:c.base+link.url,name,source:url});
@@ -528,7 +559,7 @@ function App() {
     const fieldLabels: Record<string, string> = { stems_model_path:t("歌曲人声分离模型文件"), breeze_runtime_dir:t('Breeze 推理代码目录'), breeze_model_dir:t('Breeze 模型目录'), breeze_output_dir:t('Breeze 输出目录'), breeze_cfg_scale:t('Breeze 默认引导系数'), breeze_fast:t('Breeze 加速模式（更多显存）'), qwen_dir: t("Qwen2.5-Omni-3B 模型目录"), cpu_offload: t("CPU 卸载（节省显存）"), python: t("独立 Python 解释器"), lora_dir: t("YuE2 LoRA 目录"), runtime_dir: t("模型运行代码目录"), clone_model_dir: t("参考音色模型目录"), voices_dir: t("预设音色参考目录"), speaker: t("默认预设音色"), language: t("默认语言"), temperature: t("采样温度"), max_new_tokens: t("语音生成 Token 上限"), diffusion_steps: t("转换采样步数"), inference_cfg_rate: t("音色引导系数"), length_adjust: t("时长倍率"), model_path: t("YuE2 模型文件"), encoder_path: t("SheetSage2 文件（音频参考 / Cover 转谱）"), seconds: t("默认生成时长 / 秒"), num_inference_steps: t("采样步数"), cfg_scale: t("提示词引导系数"), sigma_shift: t("采样调度偏移"), model_dir: t("完整模型目录"), output_dir: t("输出目录"), directory: t("音效根目录"), database: t("SQLite 数据库"), ffmpeg: t("FFmpeg 程序"), device: t("计算设备"), default_count: t("默认生成数量"), steps: t("采样步数"), cfg: t("引导系数 CFG"), max_duration: t("最大音频时长 / 秒"), timeout_seconds: t("任务超时 / 秒"), segment_seconds: t("分段处理阈值 / 秒") };
     function configForm(name: ServiceName) { if (!config)
         return null; const issues=status?.services[name]?.status==='needs_config'?configFieldIssues(name,status.services[name].message):{}; return <><div className="toggle-row"><div><strong>{t("随程序启动服务")}</strong><p>{t("未配置或检查失败时保留为待配置状态")}</p></div><button role="switch" aria-checked={Boolean(config[name].enabled)} className={`switch ${config[name].enabled ? 'on' : ''}`} onClick={() => change(name, 'enabled', !config[name].enabled)}><span /></button></div><div className="form-grid">{Object.entries(config[name]).filter(([k]) => k !== 'enabled').map(([key, value]) => <label key={key} className={(typeof value === 'string' && key !== 'device' ? 'wide ' : '')+(issues[key]?'config-field-issue '+(editedConfigFields.has(name+':'+key)?'pending':'invalid'):'')}><span className="config-field-heading"><span>{fieldLabels[key] || key}</span>{issues[key]&&<span className="config-field-status"><AlertCircle size={14}/>{editedConfigFields.has(name+':'+key)?t('待重新检查'):t('需修改')}<InfoTip text={editedConfigFields.has(name+':'+key)?t('此字段已修改，请保存配置并重启服务检查。'):issues[key]}/></span>}</span>{typeof value === 'boolean' ? <AutocompleteSelect value={String(value)} onChange={e => change(name, key, e.target.value === 'true')}><option value="true">{t("开启")}</option><option value="false">{t("关闭")}</option></AutocompleteSelect> : key === 'speaker' ? <AutocompleteSelect value={String(value)} onChange={e => change(name, key, e.target.value)}>{voices.map(v => <option key={v.id} value={v.id}>{t(v.name)} · {t(v.description)}</option>)}</AutocompleteSelect> : key === 'language' ? <AutocompleteSelect value={String(value)} onChange={e => change(name, key, e.target.value)}>{languages.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</AutocompleteSelect> : key === 'device' ? <AutocompleteSelect value={String(value)} onChange={e => change(name, key, e.target.value)}><option value="cuda">NVIDIA GPU · CUDA</option><option value="cpu">CPU</option></AutocompleteSelect> : <div className="input-with-button"><input aria-invalid={!!issues[key]&&!editedConfigFields.has(name+':'+key)} value={String(value)} type={typeof value === 'number' ? 'number' : 'text'} onChange={e => change(name, key, typeof value === 'number' ? Number(e.target.value) : e.target.value)}/>{typeof value === 'string' && <button className="icon-button" title={t("选择路径")} onClick={() => browse(name, key, ['breeze_runtime_dir','breeze_model_dir','breeze_output_dir','qwen_dir', 'runtime_dir', 'lora_dir', 'model_dir', 'clone_model_dir', 'voices_dir', 'output_dir', 'directory'].includes(key))}><FolderOpen size={17}/></button>}</div>}</label>)}</div></>; }
-    return <ApiReadyContext.Provider value={online}><PlaybackContext.Provider value={playingUrl}><PlaybackLoadingContext.Provider value={loadingAudio}><PlaybackHistoryContext.Provider value={playedSources}><div className="app">{mobileAccess&&<MobileAccessDialog api={api} onClose={()=>setMobileAccess(false)}/>}<aside><div className="brand"><div className="brand-icon"><AudioLines size={23}/></div><div>LOCAL AI<span>{t("本地智能服务中心")}</span></div></div><div className="workspace"><span className="workspace-dot"/>{t("本地工作空间")}<span className="tag">LOCAL</span></div><div className="nav-label">{t("工作台")}</div><nav>{nav.map((n, i) => <React.Fragment key={n.id}>{n.id === 'library' && <div className="nav-label secondary">{t("管理")}</div>}<button className={page === n.id ? 'selected' : ''} onClick={() => setPage(n.id)}><n.icon size={18}/>{n.label}{n.id === 'jobs' && jobs.filter(j => j.status === 'running' || j.status === 'queued').length > 0 && <span className="nav-count">{jobs.filter(j => j.status === 'running' || j.status === 'queued').length}</span>}</button></React.Fragment>)}</nav><div className="sidebar-foot"><div className="local-note"><span className={`dot ${online ? 'green' : ''}`}/>{online ? t("本地 API 已连接") : t("等待 API 连接")}</div><span className="mono">127.0.0.1:{bootstrap.port}</span><div className="version">Local AI Service <span>v0.1.0</span></div></div></aside>
+    return <ApiReadyContext.Provider value={online}><PlaybackContext.Provider value={playingUrl}><PlaybackLoadingContext.Provider value={loadingAudio}><PlaybackHistoryContext.Provider value={playedSources}><div className="app" style={vocalColorStyle(config?.vocal_colors)}>{mobileAccess&&<MobileAccessDialog api={api} onClose={()=>setMobileAccess(false)}/>}<aside><div className="brand"><div className="brand-icon"><AudioLines size={23}/></div><div>LOCAL AI<span>{t("本地智能服务中心")}</span></div></div><div className="workspace"><span className="workspace-dot"/>{t("本地工作空间")}<span className="tag">LOCAL</span></div><div className="nav-label">{t("工作台")}</div><nav>{nav.map((n, i) => <React.Fragment key={n.id}>{n.id === 'library' && <div className="nav-label secondary">{t("管理")}</div>}<button className={page === n.id ? 'selected' : ''} onClick={() => setPage(n.id)}><n.icon size={18}/>{n.label}{n.id === 'jobs' && jobs.filter(j => j.status === 'running' || j.status === 'queued').length > 0 && <span className="nav-count">{jobs.filter(j => j.status === 'running' || j.status === 'queued').length}</span>}</button></React.Fragment>)}</nav><div className="sidebar-foot"><div className="local-note"><span className={`dot ${online ? 'green' : ''}`}/>{online ? t("本地 API 已连接") : t("等待 API 连接")}</div><span className="mono">127.0.0.1:{bootstrap.port}</span><div className="version">Local AI Service <span>v0.1.0</span></div></div></aside>
  <div className="main-shell"><header><div className="breadcrumb">{t("工作空间")}<ChevronRight size={14}/><h1>{active.label}</h1></div><div className="header-right">{page === 'overview' ? <button className="button primary" disabled={!!busy || !online} onClick={() => act('all', async () => { for (const name of ['music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library'] as ServiceName[])
         await api(`/v1/services/${name}/restart`, { method: 'POST' }); setStatus(await api('/v1/status')); setEditedConfigFields(previous=>new Set([...previous].filter(key=>!key.startsWith(name+':')))); notify(t("全部服务已重新检查")); })}><RefreshCw size={16} className={busy === 'all' ? 'spin' : ''}/>{t("重启全部服务")}</button> : ['music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library'].includes(page) ? serviceActions(page as ServiceName) : null}</div></header><main className={(page==='music'?'music-page':'')+(player?' has-player':'')}>
  {!online && <div className={`connection-warning${connectionPending?' connection-pending':''}`} role="status" aria-live="polite">{connectionPending?<Loader2 className="spin" size={18}/>:<AlertCircle size={18}/>}<div><strong>{connectionPending?t(connectedOnce.current?"正在重新连接":"初始化中"):t("API 服务尚未连接")}</strong><p>{connectionPending?t("正在启动本地服务，请稍候…"):(error || t("连接耗时较长，请检查运行环境。"))}</p>{!isTauri() && <div className="actions"><input placeholder={t("输入本地 API Key")} type="password" value={browserToken} onChange={e => setBrowserToken(e.target.value)}/><button className="button light" onClick={() => { sessionStorage.setItem('local-ai-token', browserToken); connectService(); }}>{t("连接")}</button></div>}</div><button className="button light" onClick={() => { setPage('settings'); }}>{t("运行环境")}</button></div>}
@@ -561,11 +592,11 @@ function App() {
  {page === 'jobs' && <section className="panel"><div className="section-title"><h2>{t("全部任务")}</h2><span className="muted">{t("最近 200 条 · 自动刷新")}</span></div>{jobs.length ? jobRows() : <div className="empty tall"><Clock3 size={35}/><strong>{t("暂无任务记录")}</strong><p>{t("生成与降噪任务会显示在这里。")}</p></div>}</section>}
  {page === 'api' && <><div className="api-banner"><div className="service-icon music"><Cable size={27}/></div><div><h2>{t("让你的应用连接本地 AI")}</h2><p>{t("标准 HTTP + JSON · Bearer 认证 · 仅监听本机")}</p></div><span className="badge ready">REST API v1</span></div><section className="panel"><label>{t("服务地址")}<div className="code-line mono">{conn?.base || 'http://127.0.0.1:19876'}</div></label><label>API Key<div className="code-line"><KeyRound size={17}/><code>{tokenVisible ? conn?.token : '••••••••••••••••••••••••••••••••'}</code><button className="text-button" onClick={() => setTokenVisible(!tokenVisible)}>{tokenVisible ? t("隐藏") : t("显示")}</button><button title={t("复制 API Key")} className="icon-button" onClick={() => act('copy', async () => { await navigator.clipboard.writeText(conn?.token || ''); notify(t("API Key 已复制")); })}><Copy size={16}/></button></div></label><div className="endpoint-list">{[['POST', '/v1/music/analyze/file', t('上传音频 → 音乐分析时间轴')], ['POST', '/v1/music/analyze', t('upload_id → 音乐分析时间轴')], ['GET', '/v1/music/analysis/{id}', t('查询分析任务及时间轴')], ['PUT', '/v1/music/analysis/{id}/timeline', t('保存音乐时间轴修改')], ['GET', '/v1/music/analysis/{id}/export?format=json', t('导出音乐时间轴 JSON 或 TXT')], ['POST', '/v1/audio/transcribe/file', t('音频或视频 → 台词时间轴与字幕工程')], ['POST', '/v1/audio/transcribe', t('upload_id → 台词时间轴')], ['POST', '/v1/lyrics/align/file', t('音频 + 可选歌词 → Karaoke 时间数据')], ['POST', '/v1/lyrics/align', t('upload_id + 可选歌词 → Karaoke 时间数据')], ['GET', '/v1/tts/models', 'Qwen3-TTS / Breeze TTS 2'], ['GET', '/v1/music/lora-options', t("YuE2 LoRA 方案与可加载文件")], ['GET', '/v1/voices', t("预设音色、特点和试听地址")], ['POST', '/v1/tts/generate', t("文字 + 预设或参考音色 → 语音")], ['POST', '/v1/voice/convert', t("原音频 + 预设或参考音色 → 转换音频")], ['POST', '/v1/sfx/generate', t("中文或英文描述 → 音效列表")], ['POST', '/v1/music/generate', t("歌词与风格 → 歌曲列表")], ['POST', '/v1/uploads', t("上传音频或视频 → upload_id")], ['POST', '/v1/denoise', t("upload_id → 降噪音频列表")], ['POST', '/v1/separate', t("upload_id → 两条说话人音轨")], ['POST', '/v1/separate/file', t("直接上传音频或视频 → 两条音轨")], ['GET', '/v1/jobs/{id}', t("查询异步任务及结果下载地址")], ['GET', '/v1/sounds?category=…&q=…', t("分页与分类搜索音效")], ['GET', '/v1/categories', t("获取分类和文件数量")], ['GET', '/v1/sounds/{id}/audio', t("获取音频文件（支持 Range）")]].map(([method, path, desc]) => <div className="endpoint" key={path}><span className={method.toLowerCase()}>{method}</span><code>{path}</code><p>{desc}</p></div>)}</div><LyricsTranslationApi/><h3>{t("异步调用示例")}</h3><pre className="code-block">{`POST /v1/music/generate?wait=false\nAuthorization: Bearer <API_KEY>\nContent-Type: application/json\n\n{\n  "lyrics": "[Verse]\\n晚风轻轻经过窗台",\n  "style": "Mandarin, indie pop, warm vocals",\n  "count": 2,\n  "seed": 42\n}\n\n// 202 → 轮询 GET /v1/jobs/{id}\n// 成功后使用 result.files[].url 下载音频`}</pre><p className="muted">{t("不传 wait=false 时等待完成，直接返回 files 列表。完整 OpenAPI：")}{conn?.base}{t("/openapi.json；交互文档：/docs。")}</p></section></>}
  {page === 'logs' && <section className="panel"><div className="section-title"><h2>{t("服务日志")}</h2><button className="text-button" onClick={() => act('logs', async () => setLogs(await api('/v1/logs')))}><RefreshCw size={15}/>{t("刷新")}</button></div><pre className="logs">{logs.join('\n') || t("暂无日志")}</pre></section>}
- {page === 'settings' && <><AppearanceSettings translate={t}/><LanguageSettings /><section className="panel settings-panel"><h2>{t("独立运行环境")}</h2><p className="muted">{t("API、音乐、音效与语音处理使用本 APP 内的隔离环境，安装依赖不会修改其他应用。")}</p><label>{t("API Python 解释器")}<div className="input-with-button"><input value={bootstrap.python} onChange={e => setBootstrap({ ...bootstrap, python: e.target.value })}/><button className="icon-button" onClick={() => act('pick', async () => { if (!isTauri())
+ {page === 'settings' && <><AppearanceSettings translate={t}/><LanguageSettings /><VocalNotePresetSettings/><section className="panel settings-panel"><h2>{t("独立运行环境")}</h2><p className="muted">{t("API、音乐、音效与语音处理使用本 APP 内的隔离环境，安装依赖不会修改其他应用。")}</p><label>{t("API Python 解释器")}<div className="input-with-button"><input value={bootstrap.python} onChange={e => setBootstrap({ ...bootstrap, python: e.target.value })}/><button className="icon-button" onClick={() => act('pick', async () => { if (!isTauri())
         return; const p = await open({ multiple: false }); if (typeof p === 'string')
         setBootstrap({ ...bootstrap, python: p }); })}><FolderOpen size={17}/></button></div></label><label>{t("本地 API 端口")}<input type="number" min={1024} max={65535} value={bootstrap.port} onChange={e => setBootstrap({ ...bootstrap, port: Number(e.target.value) })}/></label><div className="inline-note">{t("重启整个 API 会中断当前推理任务。修改模型配置请使用各服务的独立重启。")}</div><button className="button primary" disabled={!!busy || !isTauri()} onClick={() => act('api-restart', async () => { setError('');setConnectionWaiting(true);await invoke('restart_api', { config: bootstrap }); connRef.current = null; setConn(null); setOnline(false); notify(t("API 服务正在重新启动")); setTimeout(connectService, 2000); })}><RefreshCw size={16}/>{t("保存并重启 API")}</button><label className="data-dir">{t("配置与日志目录")}<div className="code-line mono">{conn?.data_dir || t("本项目 data/ 或系统应用数据目录")}</div></label></section><div className="resource-note"><Cpu size={22}/><div><strong>{t("GPU 与内存策略")}</strong><p>{t("API 和资源索引始终常驻。只有处理任务时加载模型；同时最多执行一个 AI 任务，退出应用会清理所有子进程。")}</p></div></div></>}
  </main></div>{storySong&&<SongStoryDialog key={`${storySong.job.id}-${storySong.index}`} song={storySong} api={api} base={conn?.base||''} media={media} onClose={()=>setStorySong(null)}/>}{lyricsSong&&<SongLyricsDialog song={lyricsSong} api={api} base={conn?.base||''} media={media} onClose={()=>setLyricsSong(null)}/>}
- {editing && <Dialog title={names[editing]+t("配置")} onClose={()=>setEditing(null)} footer={<><InfoTip text={dirty ? t("有未保存的修改") : t("保存后需手动重启此服务")}/><button className="button light" disabled={!!busy || dirty} onClick={() => restart(editing)}><RefreshCw size={15}/>{t("重启服务")}</button><button className="button primary" disabled={!!busy || !online} onClick={saveConfig}><Save size={15}/>{t("保存配置")}</button></>}>{status?.services[editing]?.status === 'needs_config' && <div className="inline-warning">{status.services[editing].message}</div>}{configForm(editing)}</Dialog>}
+ {editing && <ServiceConfigDialog key={editing} title={names[editing]+t("配置")} showLyricSettings={editing === 'music' || editing === 'lyrics'} colors={config?.vocal_colors} saveDisabled={!!busy || !online || !config} onSaveColors={saveVocalColors} onClose={()=>setEditing(null)} footer={<><InfoTip text={dirty ? t("有未保存的修改") : t("保存后需手动重启此服务")}/><button className="button light" disabled={!!busy || dirty} onClick={() => restart(editing)}><RefreshCw size={15}/>{t("重启服务")}</button><button className="button primary" disabled={!!busy || !online} onClick={saveConfig}><Save size={15}/>{t("保存配置")}</button></>}>{status?.services[editing]?.status === 'needs_config' && <div className="inline-warning">{status.services[editing].message}</div>}{configForm(editing)}</ServiceConfigDialog>}
  {player && <div className="audio-player" ref={playerElement}><div className="audio-player-heading"><div className="small-icon music"><AudioLines size={20}/></div><strong>{player.name}</strong><button title={t("关闭播放器")} className="icon-button" onClick={() => { playbackRequest.current?.abort();playbackQueue.current=[];setLoadingAudio(null);URL.revokeObjectURL(player.url); setPlayingUrl(null); setPlayer(null); }}><X size={19}/></button></div><audio ref={audioRef} controls autoPlay loop={playbackMode==='single'} src={player.url} onPlaying={()=>{setLoadingAudio(null);setPlayingUrl(player.source);void markMusicPlayed(player.source);}} onPause={()=>setPlayingUrl(old=>old===player.source?null:old)} onEnded={playbackEnded} onWaiting={()=>{setLoadingAudio(player.source);setPlayingUrl(old=>old===player.source?null:old);}} onError={()=>{setLoadingAudio(null);setPlayingUrl(old=>old===player.source?null:old);notify(t('音频文件获取失败'));}}/><NowPlayingLyrics key={player.url} source={player.source} audio={audioRef} api={api}/></div>}
  {toast && <div role="status" aria-live="polite" aria-atomic="true" className="toast"><AlertCircle size={17}/><span>{serviceMessage(toast)}</span><button title={t("关闭提示")} aria-label={t("关闭提示")} onClick={dismissToast}><X size={15}/></button></div>}
  </div></PlaybackHistoryContext.Provider></PlaybackLoadingContext.Provider></PlaybackContext.Provider></ApiReadyContext.Provider>;
@@ -573,4 +604,4 @@ function App() {
 initializeTheme('audio');
 initializeUIPreferences('audio');
 if(isTauri()&&getUIPreferences().maximizeOnStart)void getCurrentWindow().maximize().catch(error=>console.error('无法在启动时最大化窗口',error));
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<VocalNotePresetsProvider><App /></VocalNotePresetsProvider>);

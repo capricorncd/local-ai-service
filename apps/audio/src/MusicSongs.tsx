@@ -1,3 +1,4 @@
+import {recordingLyrics} from './songLyricsText';
 import {Select} from '../../../packages/ui/src/Select';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {AudioEditor} from './AudioEditor';
@@ -126,6 +127,21 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         setArchivedJobs(old=>old.map(song=>latest.get(song.id)??updateAlignment(song)));
         if(aligned.size)setImports(old=>old.map(updateAlignment));
     },[nativeJobs]);
+    useEffect(()=>{
+        let alive=true;
+        const reload=async(event:Event)=>{
+            const id=(event as CustomEvent<string>).detail;
+            try{
+                const updated=await api('/v1/jobs/'+encodeURIComponent(id));
+                if(!alive)return;
+                const replace=(songs:SongJob[])=>songs.map(song=>song.id===id?updated:song);
+                setImports(replace);setArchivedJobs(replace);
+                await refreshJobs();
+            }catch(error){if(alive)setError(String(error));}
+        };
+        window.addEventListener('song-lyrics-changed',reload);
+        return ()=>{alive=false;window.removeEventListener('song-lyrics-changed',reload);};
+    },[online]);
     async function save(id:string,index:number,title:string,group:string,notes?:string){
         await saveSong(id,index,title,group,notes);
         if(archivedJobs.some(job=>job.id===id)){const updated=await api('/v1/jobs/'+id);setArchivedJobs(current=>current.map(job=>job.id===id?updated:job));}
@@ -170,7 +186,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const [selectedSong,setSelectedSong]=useState<{jobId:string;index:number;translationRequest?:TranslationRequest;notesRequest?:number}|null>(null);
     const selectedJob=selectedSong ? jobs.find(job=>job.id===selectedSong.jobId && !job.deleted_indices?.includes(selectedSong.index)) : undefined;
     const songTitle=(job:SongJob,index:number)=>job.song_metadata?.[String(index)]?.title||job.result?.files[index]?.title||(job.request.song_titles as string[]|undefined)?.[index]||String(job.request.title||t('歌曲 {0}_{1}',job.id.slice(0,8),index+1));
-    const matchesSearch=(job:SongJob,index:number)=>`${songTitle(job,index)} ${String(job.request.lyrics||'')} ${String(job.request.style||'')}`.toLocaleLowerCase().includes(songSearch.trim().toLocaleLowerCase());
+    const matchesSearch=(job:SongJob,index:number)=>`${songTitle(job,index)} ${recordingLyrics(job.request,index)} ${String(job.request.style||'')}`.toLocaleLowerCase().includes(songSearch.trim().toLocaleLowerCase());
     const [creating,setCreating]=useState(false);
     const [newName,setNewName]=useState('');
     const workspaceNameRef=useRef<HTMLInputElement>(null);
@@ -303,7 +319,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const tracks=entries.map(({job,index})=>({
         file:job.result?.files[index],created:job.created,inScope:inScope(job,index),
         hasScore:!!job.result?.scores?.some(score=>score.audio_index===index),title:songTitle(job,index),
-        lyrics:typeof job.request.lyrics==='string'?job.request.lyrics:'',
+        lyrics:recordingLyrics(job.request,index),
         matchesSearch:matchesSearch(job,index)&&(languageFilter==='*'||languageOf(job,index)===languageFilter),
         annotation:job.song_annotations?.[String(index)],
         group:songWorkspace(job,index),
@@ -313,7 +329,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const matchesWorkspaceName=(name:string)=>(name||t('未分组')).toLocaleLowerCase().includes(workspaceQuery);
     const matchingGroups=new Set(tracks.filter(track=>track.title.toLocaleLowerCase().includes(workspaceQuery)||track.lyrics.toLocaleLowerCase().includes(workspaceQuery)).map(track=>track.group));
     const visibleCount=tracks.filter(track=>track.inScope&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).length;
-    const playbackQueue=tracks.filter(track=>track.inScope&&track.file&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).map(track=>({url:track.file!.url,name:track.title}));
+    const playbackQueue=tracks.filter(track=>track.inScope&&track.file&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).map(track=>({url:track.file!.url,name:track.title,songDefault:true}));
     function openWorkspace(name:string|null,fromList=false){setAlbumLoading(!!name);setAlbumSongs([]);setSelectedSong(null);setWorkspace(name);setSongSearch(fromList?search:'');setError('');setTagFilter('*');setRatingFilter('*');setFavoritesOnly(false);setScoresOnly(false);setAudioOnly(false);setLanguageFilter('*');setCreating(false);}
     const collectionEntries=(collectionKind==='album'?albumCatalog:['',...groups].map(name=>({name,title:name||'未分组',created:undefined,count:tracks.filter(track=>track.group===name).length,updated:tracks.some(track=>track.group===name)?Math.max(...tracks.filter(track=>track.group===name).map(track=>track.created)):null})))
         .filter(item=>(!collectionFavoritesOnly||markOf(item.name).favorite)&&(matchesWorkspaceName(item.name)||item.title.toLocaleLowerCase().includes(workspaceQuery)||matchingGroups.has(item.name)))

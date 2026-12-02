@@ -1,19 +1,20 @@
 import {Select} from '../../../packages/ui/src/Select';
 import {useEffect,useId,useImperativeHandle,useMemo,useRef,useState,type Ref} from 'react';
-import {Dialog,DialogActions} from '@local-ai/ui';
-import {AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2} from 'lucide-react';
+import {Autocomplete,Dialog,DialogActions} from '@local-ai/ui';
+import {AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2,Pencil} from 'lucide-react';
 import type {Karaoke,VocalDelivery,VocalPart} from './LyricsPanel';
 import {formatLyricTime,parseLyricTime,retimeLine,shiftLineStart} from './karaokeTiming';
 import {anchorWordBounds,correctLineOverlaps,lastLineAtPlayhead,lineTimingIssues} from './karaokeTiming';
 import {readKaraokeDraft,storeKaraokeDraft,clearKaraokeDraft} from './karaokeDraft';
 import {t} from './i18n';
-import {VOCAL_DELIVERIES,VOCAL_PARTS} from './vocalParts';
+import {VOCAL_DELIVERIES,VOCAL_PARTS,vocalTone} from './vocalParts';
 import {useDraft} from './useDraft';
+import {useVocalNotePresets} from './VocalNotePresets';
 
 const TIMING_STEPS_MS=[100,200,500,1000,2000,5000];
 const deliveryOptions=Object.keys(VOCAL_DELIVERIES) as VocalDelivery[];
 
-export type RealignRange={line_index:number;start_ms:number;end_ms:number};
+export type RealignRange={line_index:number;start_ms:number;end_ms:number;replacement_text?:string};
 export type RealignResult={lines:{line_index:number;line:Karaoke['lines'][number]}[];errors:{line_index:number;error:string}[]};
 
 export type KaraokeEditorHandle={requestLeave:(proceed:()=>void)=>void};
@@ -21,13 +22,14 @@ type Confirmation={kind:'leave';proceed:()=>void}|{kind:'realign'};
 
 function timingSignature(lines:Karaoke['lines']){
  return JSON.stringify(lines.map(line=>[
-  line.start_ms,line.end_ms,!!line.needs_review,line.vocal_parts??[],line.vocal_delivery??'sung',
+  line.text,line.start_ms,line.end_ms,!!line.needs_review,line.vocal_parts??[],line.vocal_delivery??'sung',line.vocal_note??'',
   line.words.map(word=>[word.text,word.start_ms,word.end_ms,!!word.needs_review])
  ]));
 }
 
-export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftChange,onPlayLine,onRealign,draftId,recoveryDraft,editorRef,dialogActions=false}:{data:Karaoke;time:()=>number;playbackTime:number;onSave:(data:Karaoke)=>Promise<void>;onCancel:()=>void;onDraftChange:(data:Karaoke)=>void;onPlayLine?:(start:number,end:number)=>Promise<void>;onRealign?:(ranges:RealignRange[],all:boolean)=>Promise<RealignResult>;draftId?:string;recoveryDraft?:Karaoke|null;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}) {
+export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTime,onSave,onCancel,onDraftChange,onPlayLine,onRealign,draftId,recoveryDraft,editorRef,dialogActions=false}:{data:Karaoke;durationMs?:number;time:()=>number;playbackTime:number;onSave:(data:Karaoke)=>Promise<void>;onCancel:()=>void;onDraftChange:(data:Karaoke)=>void;onPlayLine?:(start:number,end:number)=>Promise<void>;onRealign?:(ranges:RealignRange[],all:boolean)=>Promise<RealignResult>;draftId?:string;recoveryDraft?:Karaoke|null;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}) {
  const formId=useId();
+ const [vocalNotePresets]=useVocalNotePresets();
  const lineElements=useRef(new Map<number,HTMLDivElement>());
  const [restored]=useState(()=>readKaraokeDraft(draftId,data));
  const [draft,setDraft]=useState(()=>({...structuredClone(restored?.draft??recoveryDraft??data),lines:(restored?.draft??recoveryDraft??data).lines.map(anchorWordBounds)})),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -48,6 +50,27 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
  const [alignmentMessage,setAlignmentMessage]=useState('');
  const [hasSaved,setHasSaved]=useState(false);
  const [confirmation,setConfirmation]=useState<Confirmation|null>(null);
+ const savedLines=useRef(data.lines);
+ const [lyricEdit,setLyricEdit]=useState<{index:number;text:string}|null>(null);
+ function applyLyricEdit(){
+  if(!lyricEdit)return;
+  const {index}=lyricEdit;
+  const text=lyricEdit.text.trim();
+  if(!text)return;
+  const original=savedLines.current[index];
+  setDraft(current=>({...current,lines:current.lines.map((line,i)=>{
+   if(i!==index||line.text===text)return line;
+   if(text===original.text){
+    const restored=line.start_ms!==null&&line.end_ms!==null?retimeLine(original,line.start_ms,line.end_ms):original;
+    return {...line,text,edit_from_text:undefined,words:restored.words,needs_review:restored.needs_review};
+   }
+   const timed=line.start_ms!==null&&line.end_ms!==null;
+   return {...line,text,edit_from_text:original.text,needs_review:true,
+    words:[{text,start_ms:timed?line.start_ms:null,end_ms:timed?line.end_ms:null,needs_review:true}]};
+  })}));
+  setValues(current=>Object.fromEntries(Object.entries(current).filter(([key])=>!(key.startsWith(index+':')&&key.split(':').length===3))));
+  setUndo(null);setLyricEdit(null);
+ }
  const [savedSignature,setSavedSignature]=useState(()=>timingSignature(data.lines.map(anchorWordBounds)));
  const draftSignature=useMemo(()=>timingSignature(draft.lines),[draft.lines]);
  const dirty=draftSignature!==savedSignature||Object.keys(values).length>0;
@@ -71,12 +94,12 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
   draft.lines.forEach((line,i)=>{
    try{
     const start=parseLyricTime(value(i+':start',line.start_ms)),end=parseLyricTime(value(i+':end',line.end_ms));
-    if((start===null&&end!==null)||(start!==null&&(start>=data.duration_ms||(end!==null&&(start>=end||end>data.duration_ms)))))add(i,`第 ${i+1} 行起止时间无效或超出音频时长`);
+    if((start===null&&end!==null)||(start!==null&&(start>=durationMs||(end!==null&&(start>=end||end>durationMs)))))add(i,`第 ${i+1} 行起止时间无效或超出音频时长`);
    }catch{add(i,`第 ${i+1} 行时间格式应为 mm:ss.xxx`);}
   });
   Object.entries(values).forEach(([key,text])=>{try{parseLyricTime(text);}catch{const i=Number(key.split(':')[0]);add(i,`第 ${i+1} 行时间格式应为 mm:ss.xxx`);}});
   return found;
- },[draft,values]);
+ },[draft,values,durationMs]);
  const firstUnset=draft.lines.findIndex((line,i)=>{try{return parseLyricTime(value(i+':start',line.start_ms))===null||parseLyricTime(value(i+':end',line.end_ms))===null;}catch{return true;}});
  const locateTarget=issues.size?Math.min(...issues.keys()):firstUnset;
  function toggleVocalPart(index:number,part:VocalPart){
@@ -91,14 +114,14 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
  function setAllVocalParts(part:VocalPart|null){
   setDraft(current=>({...current,lines:current.lines.map(line=>({...line,vocal_parts:part?[part]:[]}))}));
  }
- function setVocalDelivery(index:number,delivery:VocalDelivery){
-  setDraft(current=>({...current,lines:current.lines.map((line,i)=>i===index?{...line,vocal_delivery:delivery}:line)}));
+ function updateVocalDetails(index:number,changes:Pick<Karaoke['lines'][number],'vocal_delivery'|'vocal_note'>){
+  setDraft(current=>({...current,lines:current.lines.map((line,i)=>i===index?{...line,...changes}:line)}));
  }
  function lineRange(i:number,line:Karaoke['lines'][number]){
   try{
    const start=parseLyricTime(value(i+':start',line.start_ms));
    const end=parseLyricTime(value(i+':end',line.end_ms));
-   return start!==null&&end!==null&&end>start&&end<=data.duration_ms?{start,end}:null;
+   return start!==null&&end!==null&&end>start&&end<=durationMs?{start,end}:null;
   }catch{return null;}
  }
  function previewRange(i:number,line:Karaoke['lines'][number]){
@@ -108,15 +131,15 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
    if(end===null){
     const next=draft.lines[i+1];
     const nextEnd=next?parseLyricTime(value((i+1)+':end',next.end_ms)):null;
-    end=nextEnd!==null&&nextEnd>(start??0)&&nextEnd<=data.duration_ms?nextEnd:data.duration_ms;
+    end=nextEnd!==null&&nextEnd>(start??0)&&nextEnd<=durationMs?nextEnd:durationMs;
    }
-   return start!==null&&end>start&&end<=data.duration_ms?{start,end}:null;
+   return start!==null&&end>start&&end<=durationMs?{start,end}:null;
   }catch{return null;}
  }
  const alignmentRanges=useMemo(()=>draft.lines.map((line,i)=>{
   const range=lineRange(i,line);
-  return range?{line_index:i,start_ms:range.start,end_ms:range.end}:null;
- }),[draft,values,data.duration_ms]);
+  return range?{line_index:i,start_ms:range.start,end_ms:range.end,...(line.edit_from_text!==undefined?{replacement_text:line.text}:{})}:null;
+ }),[draft,values,durationMs]);
  async function realign(target:number|'all'){
   if(!onRealign||working)return;
   const ranges=alignmentRanges.filter((range):range is RealignRange=>range!==null&&(target==='all'||target===range.line_index));
@@ -231,13 +254,13 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
    return anchorWordBounds(line);
  }
  function editedDraft(){
-  return {...draft,lines:draft.lines.map(editedLine)};
+  return {...draft,duration_ms:durationMs,lines:draft.lines.map(editedLine)};
  }
  function shiftTiming(scope:'all'|'before'|'after',delta:number){
   const divider=lastLineAtPlayhead(draft.lines,time());
   const includes=(i:number)=>scope==='all'||(scope==='before'?i<=divider:i>divider);
   const pendingRows=new Set(Object.keys(values).map(key=>Number(key.split(':')[0])));
-  const outsideAudio=(ms:number|null)=>ms!==null&&(ms<0||ms>data.duration_ms);
+  const outsideAudio=(ms:number|null)=>ms!==null&&(ms<0||ms>durationMs);
   try{
    const lines=draft.lines.map((source,i)=>{
     if(!includes(i))return source;
@@ -245,7 +268,7 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
     if(line.start_ms===null)return line;
     const start=line.start_ms+delta;
     const moved=shiftLineStart(line,start);
-    if(start<0||start>=data.duration_ms||outsideAudio(moved.end_ms)||moved.words.some(word=>outsideAudio(word.start_ms)||outsideAudio(word.end_ms))){
+    if(start<0||start>=durationMs||outsideAudio(moved.end_ms)||moved.words.some(word=>outsideAudio(word.start_ms)||outsideAudio(word.end_ms))){
      throw Error(t('移动后第 {0} 行会超出音频范围',i+1));
     }
     return moved;
@@ -280,6 +303,8 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
    const invalidWords=[...lineTimingIssues(edited).values()].flat().find(message=>message.includes('字词'));
    if(invalidWords)throw Error(invalidWords);
    await onSave(edited);
+   edited.lines=edited.lines.map(({edit_from_text,...line})=>line);
+   savedLines.current=edited.lines;
    setSavedSignature(timingSignature(edited.lines));
    setDraft(edited);setValues({});setUndo(null);setHasSaved(true);setAlignmentMessage('');
    clearKaraokeDraft(draftId);
@@ -300,14 +325,14 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
   {(issues.size>0||undo)&&<div className="karaoke-timing-warning" role="status">
    {issues.size>0&&<span>{t('发现 {0} 行时间冲突，已标红。',issues.size)}</span>}
    {issues.size>0&&<button type="button" className="button light" disabled={working} onClick={()=>{try{const corrected=correctLineOverlaps(editedDraft());setUndo({draft:structuredClone(draft),values:{...values}});setDraft(corrected);setValues({});setError('');}catch(error){setError(String(error));}}}>{t('自动纠正时间')}</button>}
-   {undo&&<button type="button" className="button light" disabled={working} onClick={()=>{setDraft(current=>({...undo.draft,lines:undo.draft.lines.map((line,i)=>({...line,vocal_parts:current.lines[i].vocal_parts,vocal_delivery:current.lines[i].vocal_delivery}))}));setValues(undo.values);setUndo(null);setError('');}}>{t('撤销自动纠正')}</button>}
+   {undo&&<button type="button" className="button light" disabled={working} onClick={()=>{setDraft(current=>({...undo.draft,lines:undo.draft.lines.map((line,i)=>({...line,vocal_parts:current.lines[i].vocal_parts,vocal_delivery:current.lines[i].vocal_delivery,vocal_note:current.lines[i].vocal_note}))}));setValues(undo.values);setUndo(null);setError('');}}>{t('撤销自动纠正')}</button>}
   </div>}
   <fieldset disabled={working}>{draft.lines.map((line,i)=>{
    const range=alignmentRanges[i];
    const preview=previewRange(i,line);
    return <div ref={node=>{if(node)lineElements.current.set(i,node);else lineElements.current.delete(i);}} className={'karaoke-edit-line'+(active===i?' is-current':'')+(issues.has(i)?' has-timing-error':'')} aria-current={active===i?'true':undefined} key={i}>
     <div className="karaoke-edit-line-heading">
-     <strong>{line.text}</strong>{active===i&&<span className="karaoke-active-badge"><AudioLines size={14}/>{t('当前歌词')}</span>}<span className="karaoke-line-number">{i+1}</span>
+     <strong data-vocal-tone={vocalTone(line.vocal_parts)}>{line.text}</strong><button type="button" className="icon-button" title={t('编辑本行歌词')} aria-label={t('编辑第 {0} 行歌词',i+1)} onClick={()=>setLyricEdit({index:i,text:line.text})}><Pencil size={14}/></button>{active===i&&<span className="karaoke-active-badge"><AudioLines size={14}/>{t('当前歌词')}</span>}<span className="karaoke-line-number">{i+1}</span>
     </div>
     {issues.get(i)?.map(message=><p className="karaoke-line-error" key={message}>{message}</p>)}
     <div className="karaoke-time-fields">
@@ -321,14 +346,17 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
        setError('');
        try{await onPlayLine(preview.start,preview.end);}catch(e){setError(String(e));}
       }}><Play size={14}/> {t('试听本行')}</button>
-      <span className="karaoke-vocal-tags" role="group" aria-label={t('第 {0} 行声部',i+1)}>{VOCAL_PARTS.map(([part,label,title])=><button key={part} type="button" className="karaoke-vocal-tag" aria-pressed={line.vocal_parts?.includes(part)??false} title={t(title)} onClick={()=>toggleVocalPart(i,part)}>{t(label)}</button>)}</span>
+      <span className="karaoke-vocal-tags" role="group" aria-label={t('第 {0} 行声部',i+1)}>{VOCAL_PARTS.map(([part,label,title])=><button key={part} type="button" className="karaoke-vocal-tag" data-vocal-tone={part} aria-pressed={line.vocal_parts?.includes(part)??false} title={t(title)} onClick={()=>toggleVocalPart(i,part)}>{t(label)}</button>)}</span>
       <span className="karaoke-delivery-tags" role="radiogroup" aria-label={t('第 {0} 行演绎方式',i+1)}>
        {deliveryOptions.map(delivery=><label className="karaoke-delivery-tag" key={delivery}>
-        <input type="radio" name={formId+'-delivery-'+i} value={delivery} checked={(line.vocal_delivery??'sung')===delivery} onChange={()=>setVocalDelivery(i,delivery)}/>
+        <input type="radio" name={formId+'-delivery-'+i} value={delivery} checked={(line.vocal_delivery??'sung')===delivery} onChange={()=>updateVocalDetails(i,{vocal_delivery:delivery})}/>
         <span>{t(VOCAL_DELIVERIES[delivery])}</span>
        </label>)}
       </span>
      </div>
+     <Autocomplete className="karaoke-vocal-note" label={t('第 {0} 行演绎补充说明',i+1)}
+      placeholder={t('演绎补充说明')} value={line.vocal_note??''} disabled={working}
+      options={vocalNotePresets} onChange={note=>updateVocalDetails(i,{vocal_note:note})}/>
     </div>
     <details className="karaoke-word-details"><summary><span>{t('微调字词')}</span><span className="karaoke-word-actions">
      <button type="button" className="button light" aria-label={t('第 {0} 行逐字重新对齐',i+1)} disabled={!range||!onRealign} onClick={e=>{
@@ -353,6 +381,14 @@ export function KaraokeEditor({data,time,playbackTime,onSave,onCancel,onDraftCha
    </DialogActions>
    : <>{errorMessage}<div className="actions">{vocalMultipleSwitch}{timingControls}{locateButton}{saveButtons}{cancelButton}</div></>}
  </form>
+ {lyricEdit&&<Dialog title={t('编辑第 {0} 行歌词',lyricEdit.index+1)} onClose={()=>setLyricEdit(null)} footer={<>
+  <button type="button" className="button light" onClick={()=>setLyricEdit(null)}>{t('取消')}</button>
+  <button type="submit" form={formId+'-lyric'} className="button primary" disabled={!lyricEdit.text.trim()||lyricEdit.text.trim()===draft.lines[lyricEdit.index].text}>{t('应用')}</button>
+ </>}>
+  <form id={formId+'-lyric'} onSubmit={event=>{event.preventDefault();applyLyricEdit();}}>
+   <label>{t('本行歌词')}<input autoFocus maxLength={20000} value={lyricEdit.text} onChange={event=>setLyricEdit({...lyricEdit,text:event.target.value})}/></label>
+  </form>
+ </Dialog>}
  {confirmation?.kind==='realign'&&<Dialog title={t('重新逐字对齐')} onClose={()=>setConfirmation(null)} footer={<>
   <button type="button" className="button light" onClick={()=>setConfirmation(null)}>{t('取消')}</button>
   <button type="button" className="button primary" onClick={()=>{setConfirmation(null);void realign('all');}}>{t('确定')}</button>

@@ -1,5 +1,8 @@
-export type LyricLine = {text:string;start_ms:number|null;end_ms:number|null};
-export type MobileLyricData = {lyrics:string;lines:LyricLine[];translations:{language:string;lyrics:string}[]};
+import type {VocalPart} from './LyricsPanel';
+import type {VocalColors} from './vocalParts';
+
+export type LyricLine = {vocal_parts?:VocalPart[];text:string;start_ms:number|null;end_ms:number|null};
+export type MobileLyricData = {vocal_colors?:VocalColors;lyrics:string;lines:LyricLine[];translations:{language:string;lyrics:string}[]};
 const timestamp=/\[(\d+):([0-5]?\d)(?:[.:](\d{1,3}))?\]/g;
 
 export function lyricTextLines(text:string):string[]{

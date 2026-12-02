@@ -1,13 +1,14 @@
 import {useEffect,useRef,useState,type RefObject} from 'react';
 import type {Karaoke} from './LyricsPanel';
 import {KaraokeStage} from './KaraokePlayer';
+import {recordingSource} from './playbackQueue';
 
 export function NowPlayingLyrics({source,audio,api}:{source:string;audio:RefObject<HTMLAudioElement|null>;api:(path:string)=>Promise<any>}) {
  const [data,setData]=useState<Karaoke|null>(null),[time,setTime]=useState(0);
  const apiRef=useRef(api);apiRef.current=api;
  useEffect(()=>{
   let alive=true;setData(null);setTime(0);
-  const match=/^\/v1\/jobs\/([^/]+)\/files\/(\d+)$/.exec(source);
+  const match=/^\/v1\/jobs\/([^/]+)\/files\/(\d+)$/.exec(recordingSource(source));
   const load=async()=>{if(!match)return;try{
    const job=await apiRef.current('/v1/jobs/'+match[1]);
    const aligned=job.service==='music'?(await apiRef.current(`/v1/music/jobs/${match[1]}/songs/${match[2]}/lyrics`)).job:job;

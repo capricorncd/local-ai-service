@@ -1,8 +1,10 @@
+import {notifyLyricsChanged} from './songLyricsText';
 import {useEffect,useRef,useState} from 'react';
 import {Dialog} from '@local-ai/ui';
 import {Play} from 'lucide-react';
 import {LyricsExportMenu} from './LyricsExportMenu';
 import {KaraokePlayer} from './KaraokePlayer';
+import {defaultRecordingSource} from './playbackQueue';
 import type {KaraokeEditorHandle} from './KaraokeEditor';
 import type {SongJob} from './MusicSongs';
 import type {Karaoke} from './LyricsPanel';
@@ -40,10 +42,11 @@ export function SongLyricsDialog({song,api,base,media,onClose,onContinue}:{song:
   {loading&&!error&&<p role="status">{t(submitting?'执行中':'正在加载…')}</p>}
   {canExecute&&<p>{t('尚未执行歌词对齐')}</p>}
   {job&&['queued','running'].includes(job.status)&&!error&&<p role="status">{t(job.status==='running'?'正在识别并对齐歌词':'排队中')}</p>}
-  {job?.result?.karaoke&&<KaraokePlayer editorRef={editorRef} alignmentJobId={job.id} data={job.result.karaoke} source={song.job.result!.files[song.index].url} api={api} base={base} dialogActions onSave={async data=>{
+  {job?.result?.karaoke&&<KaraokePlayer editorRef={editorRef} alignmentJobId={job.id} data={job.result.karaoke} source={defaultRecordingSource(song.job.id,song.index)} api={api} base={base} dialogActions onSave={async data=>{
    const updated=await api('/v1/lyrics/jobs/'+job.id+'/timing',{method:'PUT',body:JSON.stringify(data)});
    setJob(updated);
-   window.dispatchEvent(new Event('karaoke-updated'));
+   if(data.lines.some(line=>line.edit_from_text!==undefined))notifyLyricsChanged(song.job.id);
+   else window.dispatchEvent(new Event('karaoke-updated'));
   }}/>}
  </Dialog>;
 }

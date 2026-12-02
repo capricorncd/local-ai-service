@@ -1,9 +1,11 @@
 import {useEffect, useState} from 'react';
 import {Copy, X} from 'lucide-react';
 import {t} from './i18n';
+import {recordingLyrics} from './songLyricsText';
 import {SongLyricsTabs, type TranslationRequest} from './SongLyricsTabs';
 import {SongNotes} from './SongNotes';
 import {SongCovers} from './SongCovers';
+import {SongPlaybackVersions} from './SongPlaybackVersions';
 import {SongLanguage} from './SongLanguage';
 import type {SongJob} from './MusicSongs';
 import {SongTiming, songDuration} from './SongTiming';
@@ -45,7 +47,7 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
     const generatedFile=isStem ? sourceJob?.result?.files[sourceIndex] : file;
     const seed=generatedFile?.seed ?? (typeof request.seed==='number' ? request.seed+sourceIndex : undefined);
     const style=typeof request.style==='string' ? request.style : '';
-    const lyrics=typeof request.lyrics==='string' ? request.lyrics : '';
+    const lyrics=recordingLyrics(job.request,index)||recordingLyrics(request,sourceIndex);
     const plan=request.mode==='full' ? t('完整规划 · 旋律与和弦') : request.mode==='melody' ? t('仅旋律') : request.mode==='off' ? t('直接生成') : undefined;
     const voice=request.vocal_gender==='male' ? t('男声') : request.vocal_gender==='female' ? t('女声') : request.vocal_gender==='default' ? t('默认') : undefined;
     const parameters: [string,unknown][]=!!request.import_source?[
@@ -82,6 +84,7 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
                 <button type="button" className="song-title-icon" aria-label={t('复制工作区名称/歌名')} title={t('复制工作区名称/歌名')} onClick={()=>copy(`${workspaceName}/${title}`)}><Copy size={16}/></button>
             </div>
             <SongTiming created={job.created} duration={songDuration(file?.duration,request.source_duration)} fileTime={request.source_time_kind==='file_modified'} className="song-details-meta"/>
+            {file&&<SongPlaybackVersions jobId={job.id} index={index} api={api} play={onPlaySource}/>}
             <SongCovers key={`${job.id}-${index}`} jobId={job.id} index={index} api={api} disabled={disabled}/>
             <SongLanguage value={language} save={onSaveLanguage} disabled={disabled}/>
             {(job.result?.model || sourceJob?.result?.model) && <p className="song-details-model">{job.result?.model || sourceJob?.result?.model}</p>}
