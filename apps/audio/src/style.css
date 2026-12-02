@@ -216,15 +216,15 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 .song-lyrics-section>.song-details-section-heading{flex-wrap:wrap;gap:8px}
 .song-lyrics-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
 .song-lyrics-tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--ui-border);margin-bottom:12px}
-.song-lyrics-tab{display:inline-flex;align-items:center;flex-shrink:0;border-bottom:2px solid transparent}
-.song-lyrics-tab:has(>[aria-selected=true]){border-bottom-color:var(--ui-accent)}
-.song-lyrics-tab>[role=tab]{padding:8px 12px;border:0;background:transparent;color:var(--ui-muted);font-size:12px}
-.song-lyrics-tab>[aria-selected=true]{color:var(--ui-accent-text);font-weight:600}
-.song-lyrics-tab:hover{background:var(--ui-raised)}
-.song-lyrics-tab-actions{display:inline-flex;align-items:center;gap:1px;margin-right:4px;opacity:0;pointer-events:none}
-.song-lyrics-tab:hover .song-lyrics-tab-actions,.song-lyrics-tab:focus-within .song-lyrics-tab-actions{opacity:1;pointer-events:auto}
-.song-lyrics-tab-action{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--ui-muted)}
-.song-lyrics-tab-action:hover,.song-lyrics-tab-action:focus-visible{color:var(--ui-accent-text);background:var(--ui-accent-soft)}
+.song-lyrics-tabs>[role=tab]{flex-shrink:0;padding:8px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--ui-muted);font-size:12px}
+.song-lyrics-tabs>[aria-selected=true]{border-bottom-color:var(--ui-accent);color:var(--ui-accent-text);font-weight:600}
+.song-lyrics-tabs>[role=tab]:hover{background:var(--ui-raised)}
+.song-lyrics-panel{display:flow-root}
+.song-lyrics-panel-actions{float:right;display:flex;gap:2px;margin-inline-start:8px;opacity:0;pointer-events:none}
+.song-lyrics-panel:hover .song-lyrics-panel-actions,.song-lyrics-panel:focus-visible .song-lyrics-panel-actions,.song-lyrics-panel:has(:focus-visible) .song-lyrics-panel-actions{opacity:1;pointer-events:auto}
+@media(hover:none){.song-lyrics-panel:focus-within .song-lyrics-panel-actions{opacity:1;pointer-events:auto}}
+.song-lyrics-panel-actions button{display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--ui-muted)}
+.song-lyrics-panel-actions button:hover,.song-lyrics-panel-actions button:focus-visible{color:var(--ui-accent-text);background:var(--ui-accent-soft)}
 .song-lyrics-error{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .song-lyrics-error>.song-error{flex:1;min-width:0;overflow-wrap:anywhere}
 .ui-dialog-body:has(> .karaoke-player-dialog){display:flex;flex-direction:column;overflow:hidden}

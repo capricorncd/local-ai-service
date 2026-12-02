@@ -80,7 +80,7 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
         </div>
         {notice && <p className="muted" role="status">{notice}</p>}
         <div className="song-lyrics-tabs" role="tablist" aria-label={t('歌词语言')}>
-            {tabs.map((tab, index) => <span className="song-lyrics-tab" key={tab.language}><button type="button" role="tab" id={id + '-' + tab.language} aria-controls={id + '-panel'} aria-selected={active === tab.language} tabIndex={active === tab.language ? 0 : -1} onClick={() => setActive(tab.language)} onKeyDown={event => {
+            {tabs.map((tab, index) => <button key={tab.language} type="button" role="tab" id={id + '-' + tab.language} aria-controls={id + '-panel'} aria-selected={active === tab.language} tabIndex={active === tab.language ? 0 : -1} onClick={() => setActive(tab.language)} onKeyDown={event => {
                 let next = index;
                 if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
                 else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
@@ -91,17 +91,21 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
                 setActive(tabs[next].language);
                 const target = event.currentTarget.closest('.song-lyrics-tabs')?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
                 target?.focus(); target?.scrollIntoView({block: 'nearest', inline: 'nearest'});
-            }}>{tab.label}</button>{!tab.language&&<button type="button" className="song-lyrics-tab-action" title={t('编辑原歌词')} aria-label={t('编辑原歌词')} onClick={()=>{setActive('');setEditOriginal(true);}}><Pencil size={13}/></button>}{tab.language && <span className="song-lyrics-tab-actions"><button type="button" className="song-lyrics-tab-action" title={t('修改翻译')} aria-label={t('修改翻译') + ' ' + tab.label} onClick={() => {
-                const translation = translations.find(item => item.language === tab.language);
-                if (translation) { setActive(tab.language); setNotice(''); setAction({kind: 'edit', translation}); }
-            }}><Pencil size={13}/></button><button type="button" className="song-lyrics-tab-action" title={t('删除翻译')} aria-label={t('删除翻译') + ' ' + tab.label} onClick={() => {
-                const translation = translations.find(item => item.language === tab.language);
-                if (translation) { setActive(tab.language); setNotice(''); setAction({kind: 'delete', translation}); }
-            }}><Trash2 size={13}/></button></span>}</span>)}
+            }}>{tab.label}</button>)}
         </div>
         {loading && <p className="muted" role="status">{t('正在加载翻译…')}</p>}
         {error && <div className="song-lyrics-error"><p className="song-error" role="alert">{error}</p><button type="button" className="button light" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</button></div>}
-        <div role="tabpanel" id={id + '-panel'} aria-labelledby={id + '-' + active} tabIndex={0}>
+        <div className="song-lyrics-panel" role="tabpanel" id={id + '-panel'} aria-labelledby={id + '-' + active} tabIndex={0}>
+            <div className="song-lyrics-panel-actions">
+                {selected ? <>
+                    <button type="button" title={t('修改翻译')} aria-label={t('修改翻译') + ' ' + languageName(selected.language)} onClick={() => {
+                        setNotice(''); setAction({kind: 'edit', translation: selected});
+                    }}><Pencil size={14}/></button>
+                    <button type="button" title={t('删除翻译')} aria-label={t('删除翻译') + ' ' + languageName(selected.language)} onClick={() => {
+                        setNotice(''); setAction({kind: 'delete', translation: selected});
+                    }}><Trash2 size={14}/></button>
+                </> : <button type="button" title={t('编辑原歌词')} aria-label={t('编辑原歌词')} onClick={() => setEditOriginal(true)}><Pencil size={14}/></button>}
+            </div>
             <p lang={selected?.language} className={'song-details-text song-details-lyrics' + (!text ? ' muted' : '')}>{text || t('未保存歌词')}</p>
         </div>
         {editOriginal&&<OriginalLyricsDialog api={api} route={'/v1/music/jobs/'+encodeURIComponent(jobId)+'/songs/'+index+'/lyrics/text'} onClose={()=>setEditOriginal(false)} onSaved={value=>{

@@ -246,7 +246,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     const lyricSection=panel.getByRole('region',{name:'歌词',exact:true});
     await lyricSection.getByRole('button',{name:'添加翻译',exact:true}).waitFor();
     assert.equal(await lyricSection.getByRole('tab').count(),1);
-    assert.equal(await lyricSection.getByRole('button',{name:'修改翻译',exact:true}).isDisabled(),true);
+    assert.equal(await lyricSection.getByRole('tabpanel').locator('button[title="修改翻译"]').count(),0);
     assert.equal(await lyricSection.getByRole('tab',{name:'原文',exact:true}).getAttribute('aria-selected'),'true');
     await lyricSection.getByRole('button',{name:'添加翻译',exact:true}).click();
     const addTranslation=page.getByRole('dialog',{name:'添加翻译',exact:true});
@@ -271,7 +271,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     await editTranslation.getByRole('textbox').press('Escape');
     await editTranslation.waitFor({state:'detached'});
     assert.equal(await panel.isVisible(),true);
-    await lyricSection.getByRole('button',{name:'修改翻译',exact:true}).click();
+    await lyricSection.getByRole('tabpanel').hover();
+    await lyricSection.getByRole('tabpanel').getByRole('button',{name:/^修改翻译 /}).click();
     await editTranslation.getByRole('textbox').fill('修订后的中文翻译');
     rejectNextTranslationSave=true;
     await editTranslation.getByRole('button',{name:'保存',exact:true}).click();
@@ -319,11 +320,13 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(await lyricSection.getByRole('tabpanel').innerText(),'修订后的中文翻译');
     for(const language of ['日语','简体中文']){
       await panel.getByRole('tab',{name:language,exact:true}).click();
-      await panel.getByRole('button',{name:'删除翻译',exact:true}).click();
+      await lyricSection.getByRole('tabpanel').hover();
+      await lyricSection.getByRole('button',{name:'删除翻译 '+language,exact:true}).click();
       const dialog=page.getByRole('dialog',{name:'删除翻译',exact:true});
       await dialog.getByRole('button',{name:'取消',exact:true}).click();
       assert.equal(await panel.getByRole('tab',{name:language,exact:true}).count(),1);
-      await panel.getByRole('button',{name:'删除翻译',exact:true}).click();
+      await lyricSection.getByRole('tabpanel').hover();
+      await lyricSection.getByRole('button',{name:'删除翻译 '+language,exact:true}).click();
       await dialog.getByRole('button',{name:'确认删除',exact:true}).click();
       await dialog.waitFor({state:'detached'});
       assert.equal(await panel.getByRole('tab',{name:language,exact:true}).count(),0);

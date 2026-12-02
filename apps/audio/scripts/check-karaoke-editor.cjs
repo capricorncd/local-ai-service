@@ -50,7 +50,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
     if(options?.method==='PUT'){window.lyricUpdate=JSON.parse(options.body);original=window.lyricUpdate.lyrics;}
     return {lyrics:original,sha256:'hash'};
    }
-   if(route.endsWith('/lyric-translations'))return {translations:[]};
+   if(route.endsWith('/lyric-translations'))return {translations:state==='details'?[{language:'en',lyrics:'English lyrics'}]:[]};
    if(route.endsWith('/playback-versions'))return versionList();
    if(route.endsWith('/playback-versions/default')){defaultVersion=JSON.parse(options.body).version;return {default:defaultVersion};}
    if(route.endsWith('/playback-versions/refresh'))return {...versionList(),versions:[{id:'mp3',name:'Renamed.mp3'}]};
@@ -827,12 +827,41 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
    [['君と',1000,1900],['　歩く',2100,3500]]);
   assert.equal(await page.evaluate(()=>window.saved.lines[1].vocal_note),'清唱');
   await page.goto(origin+'/?state=details');
-  await page.getByRole('button',{name:'编辑原歌词'}).click();
+  const lyricBox=page.getByRole('tabpanel'), lyricTabs=page.getByRole('tablist');
+  const actionsOpacity=()=>lyricBox.locator('.song-lyrics-panel-actions').evaluate(el=>getComputedStyle(el).opacity);
+  await lyricTabs.getByRole('tab',{name:'原文'}).click();
+  assert.equal(await lyricTabs.locator('button:not([role=tab])').count(),0);
+  assert.equal(await actionsOpacity(),'0');
+  await lyricBox.hover();
+  assert.equal(await actionsOpacity(),'1');
+  const originalEdit=lyricBox.getByRole('button',{name:'编辑原歌词'});
+  const box=await lyricBox.boundingBox(),icon=await originalEdit.boundingBox();
+  assert.equal(await lyricBox.getByRole('button').count(),1);
+  assert.ok(Math.abs(box.x+box.width-icon.x-icon.width)<2 && Math.abs(icon.y-box.y)<2);
+  await originalEdit.click();
   const originalEditor=page.getByRole('dialog',{name:'编辑原歌词'});
   await originalEditor.getByRole('textbox').fill('[Verse]\nEdited original');
   await originalEditor.getByRole('button',{name:'保存'}).click();
   await page.getByRole('tabpanel').filter({hasText:'Edited original'}).waitFor();
   assert.deepEqual(await page.evaluate(()=>window.lyricUpdate),{lyrics:'[Verse]\nEdited original',expected_lyrics_sha256:'hash',recording_only:true});
+  const translatedTab=lyricTabs.getByRole('tab',{name:'英语'});
+  await translatedTab.click();
+  assert.equal(await actionsOpacity(),'0');
+  await translatedTab.press('Tab');
+  await page.keyboard.press('Tab');
+  const translationEdit=lyricBox.getByRole('button',{name:'修改翻译 英语'});
+  assert.ok(await translationEdit.evaluate(el=>el===document.activeElement));
+  assert.equal(await actionsOpacity(),'1');
+  await translationEdit.press('Enter');
+  const translationEditor=page.getByRole('dialog',{name:'编辑翻译'});
+  assert.equal(await translationEditor.getByRole('textbox').inputValue(),'English lyrics');
+  await translationEditor.getByRole('button',{name:'取消'}).click();
+  await lyricBox.hover();
+  await lyricBox.getByRole('button',{name:'删除翻译 英语'}).click();
+  const deleteTranslation=page.getByRole('dialog',{name:'删除翻译'});
+  await deleteTranslation.getByRole('button',{name:'取消'}).click();
+  await translatedTab.click();
+  assert.equal(await actionsOpacity(),'0');
   const version=page.locator('.song-playback-version').filter({hasText:'Mix.mp3'});
   await version.getByRole('button',{name:'试听 Mix.mp3'}).click();
   assert.equal(await page.evaluate(()=>window.previewUrl),'/v1/music/jobs/song/songs/1/playback-versions/mp3');
