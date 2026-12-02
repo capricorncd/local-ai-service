@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .lyrics_text_edits import recording_lyrics
 from .core import AUDIO_EXTENSIONS, connect
 
 
@@ -218,11 +219,16 @@ def register_music_mobile(app, manager, secured):
             start, end = line.get('start_ms'), line.get('end_ms')
             valid = (type(start) in (int, float) and type(end) in (int, float)
                      and math.isfinite(start) and math.isfinite(end) and 0 <= start < end)
-            # Project text and timing only; the mobile credential never receives
-            # the source job, local filenames, output paths or model configuration.
-            lines.append({'text': str(line.get('text') or ''),
-                          'start_ms': start if valid else None, 'end_ms': end if valid else None})
-        return {'lyrics': str(song['request'].get('lyrics') or ''), 'lines': lines, 'translations': translations}
+            public_line = {'text': str(line.get('text') or ''),
+                           'start_ms': start if valid else None, 'end_ms': end if valid else None}
+            parts = line.get('vocal_parts')
+            if isinstance(parts, list):
+                selected = [part for part in ('male', 'female', 'chorus') if part in parts]
+                if selected:
+                    public_line['vocal_parts'] = selected
+            lines.append(public_line)
+        return {'lyrics': recording_lyrics(song['request'], index), 'lines': lines, 'translations': translations,
+                'vocal_colors': manager.config.vocal_colors.model_dump()}
 
     @app.patch('/mobile/api/songs/{job_id}/{index}/annotation', dependencies=mobile_secured)
     def annotate(job_id: str, index: int, value: MobileAnnotation):

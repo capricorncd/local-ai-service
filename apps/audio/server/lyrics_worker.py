@@ -133,17 +133,54 @@ def timeline(segments, language, duration, supplied):
             'granularity': 'model_word', 'review_count': review, 'warnings': warnings, 'lines': lines}
 
 
+def original_word_texts(source, tokens):
+    """Use the proposed word boundaries, copying every character from the saved lyrics."""
+    if not tokens or any(not isinstance(token, str) or not token.strip() for token in tokens):
+        return None
+    joined = ''.join(tokens)
+    if joined == source:
+        return tokens
+    if ''.join(joined.split()) != ''.join(source.split()):
+        return None
+    # A tokenizer can emit standalone whitespace or normalize it. Keep separators
+    # with the following word, and preserve leading and trailing whitespace too.
+    character_ends = [i + 1 for i, char in enumerate(source) if not char.isspace()]
+    parts = []
+    start = consumed = 0
+    for token in tokens[:-1]:
+        consumed += sum(not char.isspace() for char in token)
+        end = character_ends[consumed - 1]
+        parts.append(source[start:end])
+        start = end
+    return [*parts, source[start:]]
+
+
 def corrected_timeline(original, edits):
-    """Accept timing and vocal-part edits, retaining trusted text/model metadata."""
+    """Apply verified timing, text and performance edits to a saved timeline."""
     import copy
     data = copy.deepcopy(original)
     lines = edits.get('lines') if isinstance(edits, dict) else None
     if not isinstance(lines, list) or len(lines) != len(data['lines']):
         raise ValueError('歌词行数不匹配')
     duration = data['duration_ms']
-    for line, edit in zip(data['lines'], lines):
+    for index, (line, edit) in enumerate(zip(data['lines'], lines)):
         if not isinstance(edit, dict) or not isinstance(edit.get('words'), list) or not edit['words']:
             raise ValueError('歌词字词数不匹配')
+        if 'edit_from_text' in edit:
+            text = edit.get('text')
+            if not isinstance(text, str) or not text.strip() or len(text.splitlines()) != 1 or len(text) > 20000 or clean_lyrics(text) != text:
+                raise ValueError(f'第 {index+1} 行请输入单行歌词')
+            if line['text'] not in (edit['edit_from_text'], text):
+                raise ValueError(f'第 {index+1} 行歌词已被修改，请重新打开后再编辑')
+            tokens = [w.get('text') if isinstance(w, dict) else None for w in edit['words']]
+            if any(not isinstance(token, str) or not token for token in tokens) or ''.join(tokens) != text:
+                raise ValueError(f'第 {index+1} 行字词与修改后的歌词不匹配')
+            if line['text'] != text:
+                line['text'] = text
+                line['words'] = [{'text': token, 'start_ms': None, 'end_ms': None, 'probability': None,
+                                  'needs_review': True} for token in tokens]
+        elif 'text' in edit and edit['text'] != line['text']:
+            raise ValueError(f'第 {index+1} 行歌词已被修改，请重新打开后再编辑')
         if 'vocal_parts' in edit:
             parts = edit['vocal_parts']
             allowed = ('male', 'female', 'chorus')
@@ -154,18 +191,22 @@ def corrected_timeline(original, edits):
         if delivery not in ('sung', 'spoken'):
             raise ValueError('演绎方式必须是唱（sung）或说（spoken）')
         line['vocal_delivery'] = delivery
+        if 'vocal_note' in edit:
+            if not isinstance(edit['vocal_note'], str):
+                raise ValueError('演绎补充说明必须是文本')
+            line['vocal_note'] = edit['vocal_note']
         # Forced alignment may split words differently. Allow only an exact,
         # lossless regrouping of the saved text, never replacement lyrics.
         if len(edit['words']) != len(line['words']) or any(
                 isinstance(word, dict) and word.get('text', old['text']) != old['text']
                 for word, old in zip(edit['words'], line['words'])):
-            joined = ''.join(word.get('text', '') for word in edit['words'] if isinstance(word, dict) and isinstance(word.get('text'), str))
-            if joined == ''.join(word['text'] for word in line['words']) and all(
-                    isinstance(word, dict) and isinstance(word.get('text'), str) and word['text'].strip() for word in edit['words']):
-                line['words'] = [{'text': word['text'], 'start_ms': None, 'end_ms': None,
-                                  'probability': None, 'needs_review': True} for word in edit['words']]
+            parts = original_word_texts(''.join(word['text'] for word in line['words']),
+                                        [word.get('text') if isinstance(word, dict) else None for word in edit['words']])
+            if parts is not None:
+                line['words'] = [{'text': part, 'start_ms': None, 'end_ms': None,
+                                  'probability': None, 'needs_review': True} for part in parts]
             elif len(edit['words']) != len(line['words']):
-                raise ValueError('重新对齐的字词必须保留原歌词')
+                raise ValueError(f'第 {index+1} 行重新对齐的字词与原歌词不匹配')
         cursor = 0
         for word, timing in zip(line['words'], edit['words']):
             if not isinstance(timing, dict):
@@ -181,6 +222,8 @@ def corrected_timeline(original, edits):
             cursor = end
         timed = [w for w in line['words'] if w['start_ms'] is not None]
         start, end = edit.get('start_ms'), edit.get('end_ms')
+        if (type(start) is int and start >= duration) or (type(end) is int and end > duration):
+            raise ValueError(f'第 {index+1} 行时间超出当前音频时长')
         if 'end_ms' in edit and end is None and start is not None:
             if type(start) is not int or not 0 <= start < duration or (timed and start > timed[0]['start_ms']):
                 raise ValueError('歌词行开始时间无效、超出音频时长或晚于字词开始时间')
@@ -276,12 +319,12 @@ def align_line_words(cfg, request, output, model):
         aligned = model.align_words(audio, [{'text': text, 'start': 0, 'end': duration}],
                                     language=language, normalize_text=False, regroup=False, verbose=False)
         words = [dict(word) for segment in aligned.to_dict().get('segments', []) for word in segment.get('words', [])]
-        joined = ''.join(word.get('word', '') for word in words)
-        if not words or joined.strip() != text.strip():
+        words = [word for word in words if word.get('word', '').strip()]
+        parts = original_word_texts(text, [word['word'] for word in words])
+        if parts is None:
             raise RuntimeError('重新对齐结果与原歌词不匹配，原时间已保留')
-        # Preserve whitespace at the saved text's edges as well as its characters.
-        words[0]['word'] = text[:len(text)-len(text.lstrip())] + words[0]['word'].lstrip()
-        words[-1]['word'] = words[-1]['word'].rstrip() + text[len(text.rstrip()):]
+        for word, part in zip(words, parts):
+            word['word'] = part
         data = timeline([{'words': words}], language, min(duration, (end-start)/1000), True)
         if not data['lines'] or not any(word['start_ms'] is not None for word in data['lines'][0]['words']):
             raise RuntimeError('未返回有效字词时间，原时间已保留')

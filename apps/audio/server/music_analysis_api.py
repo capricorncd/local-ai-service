@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
+from .lyrics_text_edits import recording_lyrics
 from .audio_editor import revision as audio_revision
 from .core import connect
 from .music_analysis_schema import (SongAnalysisRequest, UploadAnalysisRequest, TimelineEdit, apply_edit, timeline_text)
@@ -77,7 +78,7 @@ def register_music_analysis(app, manager, secured, song_source, latest_lyrics, u
             karaoke = (lyrics_job.get('result') or {}).get('karaoke') if lyrics_job and lyrics_job['status'] == 'succeeded' else None
             params = {**options.model_dump(exclude={'force'}), 'operation': 'analyze', 'input_path': file['path'],
                       'source_revision': audio_revision(Path(file['path'])), 'source_job_id': job_id, 'source_audio_index': index,
-                      'title': song_snapshot(song, index)['title'], 'lyrics': str(song['request'].get('lyrics') or ''),
+                      'title': song_snapshot(song, index)['title'], 'lyrics': recording_lyrics(song['request'], index),
                       'karaoke': karaoke, 'karaoke_job_id': lyrics_job['id'] if karaoke else None}
             return await manager.submit('music', params)
 

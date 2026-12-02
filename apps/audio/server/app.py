@@ -20,7 +20,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from .core import Manager, connect, inside
-from .models import LyricsRequest, Config, AukRequest, ScoreEditRequest, MusicVariationRequest, MusicRequest, DenoiseRequest, SeparationRequest, SfxRequest, TtsRequest, VcRequest
+from .lyrics_text_edits import apply_line_edits, recording_lyrics
+from .music_lyric_text import commit_alignment, latest_alignment, require_lyric_song, saved_recording_lyrics, write_recording_text
+from .models import LyricsRequest, Config, VocalColors, AukRequest, ScoreEditRequest, MusicVariationRequest, MusicRequest, DenoiseRequest, SeparationRequest, SfxRequest, TtsRequest, VcRequest
 from .voices import VOICES, VOICE_IDS
 from .models import MusicTranscribeRequest, MusicAudioReferenceRequest, MusicSeparateRequest, MusicUploadSeparateRequest, ROOT
 from .breeze_download import BreezeDownload
@@ -195,8 +197,16 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
     @app.put('/v1/config', dependencies=secured)
     async def save_config(config: Config):
         async with manager.control_lock:
+            if 'vocal_colors' not in config.model_fields_set:
+                config.vocal_colors = manager.config.vocal_colors
             manager.save(config)
         return {'saved': True, 'message': '配置已保存，需手动重启对应服务生效'}
+
+    @app.put('/v1/config/vocal-colors', dependencies=secured)
+    async def save_vocal_colors(colors: VocalColors):
+        async with manager.control_lock:
+            manager.save(manager.config.model_copy(update={'vocal_colors': colors}))
+        return colors
 
     @app.post('/v1/services/{name}/restart', dependencies=secured)
     async def restart(name: str):
@@ -249,6 +259,8 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
     # Short-lived, file-scoped playback URLs support native audio Range requests.
     playback_tickets = {}
     playback_lock = threading.Lock()
+    from .music_playback_versions import audio_duration_ms, file_key, register_playback_versions, version_path
+    register_playback_versions(app, manager, secured)
 
     @app.post('/v1/playback', dependencies=secured)
     def create_playback(source: dict):
@@ -257,8 +269,12 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
             raise HTTPException(422, 'Invalid audio source')
         match = re.fullmatch(r'/v1/jobs/([^/]+)/files/(\d+)', url)
         if match:
-            response = result_file(match[1], int(match[2]))
-            path = Path(response.path)
+            if source.get('song_default') is True:
+                path = version_path(manager, match[1], int(match[2]), 'default')
+            else:
+                path = Path(result_file(match[1], int(match[2])).path)
+        elif version := re.fullmatch(r'/v1/music/jobs/([^/]+)/songs/(\d+)/playback-versions/([\w-]+)', url):
+            path = version_path(manager, version[1], int(version[2]), version[3])
         elif re.fullmatch(r'/v1/sounds/[^/]+/audio', url):
             path = manager.sound_path(url.split('/')[3])
         elif re.fullmatch(r'/v1/voices/[^/]+/audio', url):
@@ -276,7 +292,10 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
             if len(playback_tickets) >= 256:
                 del playback_tickets[next(iter(playback_tickets))]
             playback_tickets[ticket] = (path, now + 21600)
-        return {'url': '/v1/playback/' + ticket}
+        link = {'url': '/v1/playback/' + ticket}
+        if source.get('include_duration') is True:
+            link['duration_ms'] = audio_duration_ms(manager, path)
+        return link
 
     @app.get('/v1/playback/{ticket}')
     def stream_playback(ticket: str):
@@ -563,46 +582,80 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
 
     def latest_song_lyrics(job_id, index):
         with connect(manager.db_path) as db:
-            row = db.execute("SELECT * FROM jobs WHERE service='lyrics' AND COALESCE(json_extract(request, '$.source_audio_stale'),0)=0 AND json_extract(request, '$.source_job_id')=? AND json_extract(request, '$.source_audio_index')=? ORDER BY created DESC LIMIT 1", (job_id, index)).fetchone()
+            row = latest_alignment(db, job_id, index)
         return manager.job_dict(row) if row else None
+
+    def matches_alignment_audio(job, path):
+        origin = job['request']
+        if origin.get('source_audio_file_id'):
+            return origin['source_audio_file_id'] == file_key(path)
+        return bool(origin.get('input_path')) and Path(origin['input_path']).resolve() == path
 
     @app.get('/v1/music/jobs/{job_id}/songs/{index}/lyrics', dependencies=secured)
     def get_song_lyrics(job_id: str, index: int):
-        song_lyrics_source(job_id, index)
-        return {'job': latest_song_lyrics(job_id, index)}
+        path = version_path(manager, job_id, index, 'default')
+        latest = latest_song_lyrics(job_id, index)
+        if latest and latest['status'] in ('queued', 'running') and not matches_alignment_audio(latest, path):
+            latest = None
+        return {'job': latest}
 
     @app.post('/v1/music/jobs/{job_id}/songs/{index}/lyrics', dependencies=secured)
     async def align_song_lyrics(job_id: str, index: int):
         async with song_lyrics_lock:
-            song, source = song_lyrics_source(job_id, index)
+            song = manager.job(job_id)
+            path = version_path(manager, job_id, index, 'default', job=song)
             previous = latest_song_lyrics(job_id, index)
-            if previous and previous['status'] in ('queued', 'running', 'succeeded'):
+            if previous and previous['status'] in ('queued', 'running', 'succeeded') and matches_alignment_audio(previous, path):
                 return await response_for(previous, False)
             from .lyrics_worker import clean_lyrics
-            params = {'input_path': source['path'], 'lyrics': clean_lyrics(str(song['request'].get('lyrics') or '')),
+            params = {'input_path': str(path), 'lyrics': clean_lyrics(recording_lyrics(song['request'], index)),
                       'language': 'auto', 'source_job_id': job_id, 'source_audio_index': index,
-                      'source_title': source.get('title', '')}
+                      'source_audio_file_id': file_key(path), 'source_title': song['result']['files'][index].get('title', '')}
             return await response_for(await manager.submit('lyrics', params), False)
 
     @app.put('/v1/lyrics/jobs/{job_id}/timing', dependencies=secured)
     async def save_lyrics_timing(job_id: str, edits: dict):
         async with song_lyrics_lock:
-            job = manager.job(job_id)
-            result = job.get('result') or {}
-            if job['service'] != 'lyrics' or job['status'] != 'succeeded' or not result.get('karaoke'):
-                raise HTTPException(409, '只有已完成的歌词任务可以校正')
-            from .lyrics_worker import corrected_timeline, exports
-            try:
-                data = corrected_timeline(result['karaoke'], edits)
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            lyric_files = [f for f in result['files'] if f.get('kind') == 'lyrics']
-            if not lyric_files:
-                raise HTTPException(409, '歌词输出文件不存在')
-            # Paths come exclusively from the saved job, never from the edit payload.
-            output = Path(lyric_files[0]['path']).parent
-            exports(data, output)
-            manager.update(job_id, 'succeeded', {**result, 'karaoke': data})
+            from .lyrics_worker import corrected_timeline
+            origin = manager.job(job_id)['request']
+            duration = None
+            if origin.get('source_job_id') and origin.get('source_audio_index') is not None and not origin.get('source_audio_stale'):
+                try:
+                    path = version_path(manager, origin['source_job_id'], origin['source_audio_index'], 'default')
+                    duration = audio_duration_ms(manager, path)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+            with connect(manager.db_path) as db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT service,status,request,result FROM jobs WHERE id=?', (job_id,)).fetchone()
+                if not row:
+                    raise HTTPException(404, '任务不存在')
+                result = json.loads(row['result'] or '{}')
+                if row['service'] != 'lyrics' or row['status'] != 'succeeded' or not result.get('karaoke'):
+                    raise HTTPException(409, '只有已完成的歌词任务可以校正')
+                try:
+                    karaoke = result['karaoke']
+                    data = corrected_timeline({**karaoke, 'duration_ms': duration or karaoke['duration_ms']}, edits)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                origin = json.loads(row['request'])
+                source_id = origin.get('source_job_id')
+                if source_id and any('edit_from_text' in line for line in edits['lines']):
+                    index = origin['source_audio_index']
+                    latest = latest_alignment(db, source_id, index)
+                    if not latest or latest['id'] != job_id:
+                        raise HTTPException(409, '歌曲已重新对齐，请打开最新的歌词对齐记录')
+                    source = require_lyric_song(db, source_id, index)
+                    request = json.loads(source['request'])
+                    raw = saved_recording_lyrics(db, request, index)
+                    lyrics = apply_line_edits(raw, [r['text'] for r in result['karaoke']['lines']],
+                                              [r['text'] for r in data['lines']])
+                    if len(lyrics) > 20000:
+                        raise HTTPException(422, '歌词最多 20000 字符')
+                    write_recording_text(db, source_id, index, request, lyrics,
+                                         len(json.loads(source['result'] or '{}').get('files', [])))
+                commit_alignment(db, job_id, result, data)
             return manager.job(job_id)
 
     from .lyrics_realign import register_lyrics_realign

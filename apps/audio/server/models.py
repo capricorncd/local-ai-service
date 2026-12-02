@@ -151,11 +151,14 @@ class LyricsRequest(StrictModel):
 class LyricsLineRealignRequest(StrictModel):
     start_ms: int = Field(strict=True, ge=0)
     end_ms: int = Field(strict=True, gt=0)
+    replacement_text: str | None = Field(None, min_length=1, max_length=20000)
 
     @model_validator(mode='after')
     def valid_range(self):
         if self.end_ms <= self.start_ms:
             raise ValueError('开始时间必须早于结束时间')
+        if self.replacement_text is not None and (not self.replacement_text.strip() or self.replacement_text.splitlines() != [self.replacement_text]):
+            raise ValueError('请输入单行歌词')
         return self
 
 class LyricsIndexedRange(LyricsLineRealignRequest):
@@ -174,7 +177,12 @@ class AsrRequest(StrictModel):
     language: Literal['auto', 'zh', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'] = 'auto'
     multilingual: bool = True
 
+class VocalColors(StrictModel):
+    female: str = Field('#bf5744', pattern=r'^#[0-9a-fA-F]{6}$')
+    male: str = Field('#3876b4', pattern=r'^#[0-9a-fA-F]{6}$')
+
 class Config(StrictModel):
+    vocal_colors: VocalColors = Field(default_factory=VocalColors)
     asr: AsrConfig = Field(default_factory=AsrConfig)
     lyrics: LyricsConfig = Field(default_factory=LyricsConfig)
     auk: AukConfig = Field(default_factory=AukConfig)

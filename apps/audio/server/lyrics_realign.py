@@ -4,6 +4,7 @@ import hashlib
 import json
 from fastapi import HTTPException
 from .models import LyricsBatchRealignRequest, LyricsLineRealignRequest
+from .music_playback_versions import audio_duration_ms, version_path
 
 
 def register_lyrics_realign(app, manager, secured, response_for):
@@ -31,10 +32,16 @@ def register_lyrics_realign(app, manager, secured, response_for):
             raise HTTPException(409, '只有已完成的歌词任务可以重新对齐')
         if job['request'].get('source_audio_stale'):
             raise HTTPException(409, '音频已修改，请先重新执行整曲歌词对齐')
-        source = next((file for file in result.get('files', []) if file.get('kind') == 'audio'), None)
-        if not source or not Path(source['path']).is_file():
-            raise HTTPException(404, '歌词原音频不存在')
-        return karaoke, {'alignment_job_id': job_id, 'input_path': source['path'],
+        origin = job['request']
+        if origin.get('source_job_id') and origin.get('source_audio_index') is not None:
+            path = version_path(manager, origin['source_job_id'], origin['source_audio_index'], 'default')
+            karaoke = {**karaoke, 'duration_ms': audio_duration_ms(manager, path) or karaoke['duration_ms']}
+        else:
+            source = next((file for file in result.get('files', []) if file.get('kind') == 'audio'), None)
+            if not source or not Path(source['path']).is_file():
+                raise HTTPException(404, '歌词原音频不存在')
+            path = Path(source['path'])
+        return karaoke, {'alignment_job_id': job_id, 'input_path': str(path),
                         'language': karaoke.get('language', 'auto')}
 
     def line_params(karaoke, index, request):
@@ -43,10 +50,10 @@ def register_lyrics_realign(app, manager, secured, response_for):
         if request.end_ms > karaoke['duration_ms']:
             raise HTTPException(422, '结束时间超出音频时长')
         line = karaoke['lines'][index]
-        text = ''.join(word['text'] for word in line['words'])
+        text = request.replacement_text or ''.join(word['text'] for word in line['words'])
         if not text.strip():
             raise HTTPException(422, '该行没有可对齐的歌词')
-        return {'line_index': index, 'lyrics': text, 'line_text': line['text'],
+        return {'line_index': index, 'lyrics': text, 'line_text': request.replacement_text or line['text'],
                 'start_ms': request.start_ms, 'end_ms': request.end_ms}
 
     @app.post('/v1/lyrics/jobs/{job_id}/lines/{index}/realign', dependencies=secured)

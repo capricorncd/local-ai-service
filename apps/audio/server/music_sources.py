@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from fastapi import HTTPException
+from .lyrics_text_edits import recording_lyrics
 
 
 def song_snapshot(job, index):
@@ -15,7 +16,7 @@ def song_snapshot(job, index):
             'created': job['created'], 'duration': file.get('duration'),
             'time_kind': request.get('source_time_kind', 'generated'),
             'model': (job.get('result') or {}).get('model'),
-            'style': request.get('style', ''), 'lyrics': request.get('lyrics', '')}
+            'style': request.get('style', ''), 'lyrics': recording_lyrics(request, index)}
 
 
 def upload_snapshot(path):

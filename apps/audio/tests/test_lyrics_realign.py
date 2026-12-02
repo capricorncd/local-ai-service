@@ -47,6 +47,28 @@ def test_realign_allows_lossless_word_regrouping():
         corrected_timeline(original, edits)
 
 
+def test_legacy_alignment_restores_original_spacing_when_saving(tmp_path):
+    original = fixture_timeline()
+    source = '  A𠮷　 B！  '
+    line = original['lines'][1]
+    line.update(text=source.strip(), vocal_parts=['female'], vocal_note='清唱')
+    line['words'][0]['text'] = source
+    edits = deepcopy(original)
+    edits['lines'][1]['words'] = [{'text': 'A𠮷', 'start_ms': 5000, 'end_ms': 5300},
+                                 {'text': 'B！', 'start_ms': 5500, 'end_ms': 6000}]
+    repaired = corrected_timeline(original, edits)
+    row = repaired['lines'][1]
+    assert [word['text'] for word in row['words']] == ['  A𠮷', '　 B！  ']
+    assert [(w['start_ms'], w['end_ms']) for w in row['words']] == [(5000, 5300), (5500, 6000)]
+    assert {k:v for k,v in row.items() if k!='words'} == {k:v for k,v in line.items() if k!='words'}
+    assert repaired['lines'][0] == original['lines'][0]
+    exports(repaired, tmp_path)
+    assert json.loads((tmp_path/'karaoke.json').read_text(encoding='utf-8'))['lines'][1] == row
+    edits['lines'][1]['words'][1]['text'] = 'B?'
+    with pytest.raises(ValueError, match='第 2 行'):
+        corrected_timeline(original, edits)
+
+
 def test_recovery_draft_requires_matching_saved_timeline(tmp_path, monkeypatch):
     import hashlib
     from fastapi import FastAPI
@@ -188,10 +210,13 @@ def test_realign_endpoint_uses_trusted_audio_and_text(tmp_path, monkeypatch):
             {'text': ' world', 'start_ms': 2200, 'end_ms': 2900}]
         edits['lines'][0]['vocal_parts'] = ['male', 'chorus']
         edits['lines'][0]['vocal_delivery'] = 'spoken'
+        edits['lines'][0]['vocal_note'] = '男唱前半句，女唱后半句'
         saved = await save.endpoint('aligned', edits)
         assert saved['result']['karaoke']['lines'][0]['vocal_parts'] == ['male', 'chorus']
         assert json.loads((tmp_path/'karaoke.json').read_text(encoding='utf-8'))['lines'][0]['vocal_parts'] == ['male', 'chorus']
         assert saved['result']['karaoke']['lines'][0]['vocal_delivery'] == 'spoken'
+        assert saved['result']['karaoke']['lines'][0]['vocal_note'] == edits['lines'][0]['vocal_note']
+        assert json.loads((tmp_path/'karaoke.json').read_text(encoding='utf-8'))['lines'][0]['vocal_note'] == edits['lines'][0]['vocal_note']
         assert json.loads((tmp_path/'karaoke.json').read_text(encoding='utf-8'))['lines'][0]['vocal_delivery'] == 'spoken'
         assert len(saved['result']['karaoke']['lines'][0]['words']) == 2
         assert saved['result']['karaoke']['lines'][1] == original['lines'][1]
@@ -246,6 +271,19 @@ def test_worker_crops_and_force_aligns_without_recognizing_again(tmp_path, monke
     assert json.loads(Path(result['files'][0]['path']).read_text(encoding='utf-8'))['line'] == result['line']
     assert not (tmp_path/'line-normalized.wav').exists()
 
+    request.update(lyrics='  Hello　world!  ', line_text='Hello　world!')
+    for separator in ([], [{'word': '　', 'start': .6, 'end': .7}]):
+        tokens = [{'word': 'Hello', 'start': .1, 'end': .6}, *separator,
+                  {'word': 'world!', 'start': 1.1, 'end': 1.8}]
+        model.align_words = lambda *a, **k: SimpleNamespace(to_dict=lambda: {'segments': [{'words': tokens}]})
+        row = realign_line(cfg, request, tmp_path)['line']
+        assert row['text'] == request['line_text']
+        assert [(w['text'], w['start_ms'], w['end_ms']) for w in row['words']] == [
+            ('  Hello', 4600, 5100), ('　world!  ', 5600, 6300)]
+    tokens[-1]['word'] = 'other!'
+    with pytest.raises(RuntimeError, match='原歌词不匹配'):
+        realign_line(cfg, request, tmp_path)
+
     model.align_words = lambda *a, **k: SimpleNamespace(to_dict=lambda: {'segments': []})
     with pytest.raises(RuntimeError, match='原时间已保留'):
         realign_line(cfg, request, tmp_path)
@@ -295,6 +333,20 @@ def test_delivery_defaults_and_legacy_updates():
     assert saved['lines'][1] == original['lines'][1]
     edits['lines'][1]['vocal_delivery'] = 'sung'
     assert corrected_timeline(saved, edits)['lines'][1] == {**original['lines'][1], 'vocal_delivery': 'sung'}
+
+
+def test_vocal_note_can_be_preserved_or_cleared_independently():
+    original = fixture_timeline()
+    original['lines'][1]['vocal_note'] = '清唱'
+    edits = deepcopy(original)
+    del edits['lines'][1]['vocal_note']
+    assert corrected_timeline(original, edits)['lines'] == original['lines']
+    edits['lines'][1]['vocal_note'] = ''
+    cleared = corrected_timeline(original, edits)
+    assert cleared['lines'] == [original['lines'][0], {**original['lines'][1], 'vocal_note': ''}]
+    edits['lines'][1]['vocal_note'] = ['sung']
+    with pytest.raises(ValueError, match='演绎补充说明'):
+        corrected_timeline(original, edits)
 
 
 @pytest.mark.parametrize('invalid', [None, 'male', [], ['sung','spoken']])

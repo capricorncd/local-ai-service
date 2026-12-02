@@ -51,13 +51,7 @@ def song_directory(manager, job, index):
     return directory
 
 
-def check_directory_references(db, manager, job_id, index, directory):
-    for row in db.execute("SELECT request FROM jobs WHERE status IN ('queued','running')"):
-        request = json.loads(row['request'])
-        same_song = request.get('source_job_id') == job_id and request.get('source_audio_index') in (None, index)
-        if same_song or any(request.get(k) and inside(request[k], directory) for k in ('reference_audio_path','input_path')):
-            raise HTTPException(409, '其他任务正在使用歌曲目录，请在任务结束后重试')
-
+def other_song_files(db, manager, job_id):
     # Imports can reference an existing song folder from another job, including
     # through a sidecar or a relocated library. Record-only removals retain ownership.
     roots = {}
@@ -78,8 +72,17 @@ def check_directory_references(db, manager, job_id, index, directory):
             if path.is_relative_to(old_root):
                 path = path.relative_to(old_root)
             path = current_root / path
-        if path.is_relative_to(directory):
-            raise HTTPException(409, '该目录包含其他歌曲使用的文件，可选择删除记录')
+        yield path
+
+
+def check_directory_references(db, manager, job_id, index, directory):
+    for row in db.execute("SELECT request FROM jobs WHERE status IN ('queued','running')"):
+        request = json.loads(row['request'])
+        same_song = request.get('source_job_id') == job_id and request.get('source_audio_index') in (None, index)
+        if same_song or any(request.get(k) and inside(request[k], directory) for k in ('reference_audio_path','input_path')):
+            raise HTTPException(409, '其他任务正在使用歌曲目录，请在任务结束后重试')
+    if any(path.is_relative_to(directory) for path in other_song_files(db, manager, job_id)):
+        raise HTTPException(409, '该目录包含其他歌曲使用的文件，可选择删除记录')
 
 
 def remove_song_entry(manager, job, index, *, recycle_files):

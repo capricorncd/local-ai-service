@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import Field
 
+from .lyrics_text_edits import recording_lyrics
 from .core import connect
 from .models import StrictModel
 
@@ -71,13 +72,13 @@ def seed_languages(db, job_id=None):
         lyrics = request.get('lyrics') or ''
         if not lyrics and request.get('source_job_id'):
             parent = db.execute('SELECT request FROM jobs WHERE id=?',(request['source_job_id'],)).fetchone()
-            if parent: lyrics = json.loads(parent['request']).get('lyrics') or ''
+            if parent: lyrics = recording_lyrics(json.loads(parent['request']), request.get('source_audio_index', 0))
         for index in range(len(files) or (1 if request.get('import_source') else 0)):
             key = (row['id'],index)
             if key in deleted or existing.get(key,{}).get('source') == 'manual': continue
             file = files[index] if index < len(files) else {}
             instrumental = file.get('tag') == 'instrumental' or (not file.get('tag') and request.get('operation') == 'separate' and index == 1)
-            language = 'zxx' if instrumental else infer_language(lyrics or recognized.get(key,''),request.get('instrumental',False))
+            language = 'zxx' if instrumental else infer_language(recording_lyrics(request, index) or lyrics or recognized.get(key,''),request.get('instrumental',False))
             if existing.get(key,{}).get('language') == language: continue
             db.execute("""INSERT INTO music_song_languages VALUES (?,?,?,?,?) ON CONFLICT(job_id,song_index)
                 DO UPDATE SET language=excluded.language,source=excluded.source,updated=excluded.updated""", (row['id'],index,language,'lyrics',time.time()))
