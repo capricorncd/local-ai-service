@@ -145,9 +145,65 @@ fn system_language() -> String {
     }
     #[cfg(not(windows))] { "en".to_string() }
 }
+fn fitted_client_size(width: f64, height: f64, scale: f64, work: tauri::PhysicalSize<u32>, frame: tauri::PhysicalSize<u32>) -> tauri::PhysicalSize<u32> {
+    let requested = tauri::LogicalSize::new(width, height).to_physical::<u32>(scale);
+    tauri::PhysicalSize::new(
+        requested.width.min(work.width.saturating_sub(frame.width).max(1)),
+        requested.height.min(work.height.saturating_sub(frame.height).max(1)),
+    )
+}
+
+fn fit_startup_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    if let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) {
+        let area = monitor.work_area();
+        let inner = window.inner_size()?;
+        let outer = window.outer_size()?;
+        let frame_width = outer.width.saturating_sub(inner.width);
+        let frame_height = outer.height.saturating_sub(inner.height);
+        let frame = tauri::PhysicalSize::new(frame_width, frame_height);
+        let config = &window.config().app.windows[0];
+        let fit = |w, h| fitted_client_size(w, h, monitor.scale_factor(), area.size, frame);
+        window.set_min_size(Some(fit(config.min_width.unwrap_or(0.0), config.min_height.unwrap_or(0.0))))?;
+        let size = fit(config.width, config.height);
+        if size != inner {
+            window.set_size(size)?;
+        }
+        let position = window.outer_position()?;
+        let right_margin = area.size.width.saturating_sub(size.width + frame_width);
+        let bottom_margin = area.size.height.saturating_sub(size.height + frame_height);
+        let x = position.x.clamp(area.position.x, area.position.x + right_margin as i32);
+        let y = position.y.clamp(area.position.y, area.position.y + bottom_margin as i32);
+        if (x, y) != (position.x, position.y) {
+            window.set_position(tauri::PhysicalPosition::new(x, y))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn startup_size_fits_work_area_in_physical_pixels() {
+    use tauri::PhysicalSize as Size;
+    let frame = Size::new(16, 39);
+    assert_eq!(fitted_client_size(1580.0, 920.0, 1.0, Size::new(1920, 1040), frame), Size::new(1580, 920));
+    for (work, scale) in [(Size::new(800, 560), 1.0), (Size::new(1366, 728), 1.5)] {
+        for (width, height) in [(1580.0, 920.0), (1060.0, 740.0)] {
+            let size = fitted_client_size(width, height, scale, work, frame);
+            assert_eq!(size.width + frame.width, work.width);
+            assert_eq!(size.height + frame.height, work.height);
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default().plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = fit_startup_window(&window) {
+                    eprintln!("Could not fit startup window: {error}");
+                }
+                window.show()?;
+            }
             let exe_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
             let project = if exe_dir.join("runtimes/api/Scripts/python.exe").is_file() {exe_dir} else {PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()};
             // A local locator keeps the same library when launched from packaged hosts

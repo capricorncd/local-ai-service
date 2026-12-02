@@ -13,10 +13,12 @@
     "windows": [
       {
         "title": "Local AI · 服务管理",
-        "width": 1380,
+        "width": 1580,
         "height": 920,
         "minWidth": 1060,
         "minHeight": 740,
+        "preventOverflow": true,
+        "visible": false,
         "backgroundColor": "#f4f6f8",
         "dragDropEnabled": false
       }
