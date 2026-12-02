@@ -5,7 +5,7 @@
 
 [总入口](../../../API.md) · [调用指南](API.md)
 
-共 111 个方法 / 路径组合（含注明的内部接口）。
+共 117 个方法 / 路径组合（含注明的内部接口）。
 路径参数见每项参数表；`index` 为从 0 开始的索引。表中未列出的运行期交叉校验见调用指南。
 默认值中的 `<APP_ROOT>` / `<PROJECT_ROOT>` / `<PYTHON>` 为部署相关路径；默认值为 `—` 的可选字段可能由工厂生成或运行时补齐，不能据此发送 null。
 JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状态以行为说明为准，不能仅凭 HTTP 2xx 判定生成成功。
@@ -29,7 +29,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/mobile/api/cover` | 独立手机 Bearer；查询参数 name，返回专辑封面图片，缺失时 404。 |
 | GET | `/mobile/api/library` | 独立手机 Bearer；返回 {workspaces,albums,songs}。工作区 count 为全部可见成功歌曲数，专辑 count 仅收录歌曲；两类目录各含独立 rating/favorite 和 created。songs 含完整历史及导入、评分收藏、in_album、language、created、cover_id；不含本机路径及生成提示词。 工作区另含 updated：全部未删除歌曲中最大 job.created（Unix 秒），空工作区为 null；工作区日期排序使用 updated，created 保留。 |
 | GET | `/mobile/api/songs/{job_id}/{index}/cover` | 独立手机 Bearer；返回选定歌曲封面图片，未指定时继承当前工作区专辑封面；都没有时 404。 |
-| GET | `/mobile/api/songs/{job_id}/{index}/lyrics` | 独立手机 Bearer；返回 {lyrics,lines,translations}，lines 仅含 text/start_ms/end_ms。读取最新非过期音源的时间轴，隐藏已删除翻译；不暴露任务路径，不启动识别或翻译生成。 |
+| GET | `/mobile/api/songs/{job_id}/{index}/lyrics` | 独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms，有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。 |
 | GET | `/mobile/stream/{ticket}` | 单曲票据授权，返回音频 FileResponse，支持 HTTP Range；过期、撤销、歌曲被删除或文件丢失时 404。 |
 | GET | `/v1/categories` | 返回 `{category,count}` 数组；基于当前已激活音效库目录。 |
 | GET | `/v1/config` | HTTP 200 Config 对象；保存配置和当前激活配置可能不同。 |
@@ -52,6 +52,8 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/covers/{cover_id}` | 管理 Bearer；返回 {cover}，cover 为原图 data URL；版本必须属于该歌曲且未隐藏，否则 404。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations` | 返回 LyricTranslationList，仅可见翻译，语言唯一且大小写无关。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 返回 `{job: Job&#124;null}`，仅取未标记音源过期的最新关联歌词任务。 |
+| GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics/text` | 读取该录音原歌词及 sha256。 |
+| GET | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions` | 返回该录音的可用音频文件列表 versions（id、name）和当前默认的版本 ID default。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/story` | 返回 `{projects,plans,karaoke_ready,title}`；需要运行剧本服务，项目不可读 409，服务不可达 503。 |
 | GET | `/v1/music/jobs/{job_id}/source` | 返回原曲/翻唱来源快照或 null；含 available，可用时包含播放 url，原曲已回收时保留来源信息。 |
 | GET | `/v1/music/library` | 管理 Bearer；返回完整生成音乐 Job 历史，不受任务列表最近 200 条限制，不含导入、分析、识别及已回收任务。导入仍由 music/imports 获取。 |
@@ -85,8 +87,8 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/denoise/file` | multipart file 与分段/时长选项；行为同 JSON 降噪接口，wait 是查询参数。 |
 | POST | `/v1/lyrics/align` | 识别或对齐歌词；wait 默认 false，返回 202 Job；成功 result 包含 karaoke 和导出文件。 |
 | POST | `/v1/lyrics/align/file` | multipart file；lyrics 和 lyrics_file 二选一，wait 是查询参数；返回规则同 JSON 歌词接口。 |
-| POST | `/v1/lyrics/jobs/{job_id}/lines/realign` | 批量按草稿中的行起止逐字对齐。提交 lines 数组，每项包含 line_index、start_ms 和 end_ms。返回 202 Job 和 Location。轮询取得 result.lines 中的成功结果和 result.errors 中失败的行号与原因。结果供编辑预览，点击保存后写入时间轴。 |
-| POST | `/v1/lyrics/jobs/{job_id}/lines/{index}/realign` | 使用原任务音频的指定毫秒区间重新对齐单行。JSON {start_ms,end_ms}；202 Job 和 Location，轮询 result.line 得到全曲绝对字词时间。仅返回草稿，不自动保存整曲时间轴。 |
+| POST | `/v1/lyrics/jobs/{job_id}/lines/realign` | 批量按草稿中的行起止逐字对齐，音源选择与单行接口相同。提交 lines 数组，每项包含 line_index、start_ms 和 end_ms。返回 202 Job 和 Location。轮询取得 result.lines 中的成功结果和 result.errors 中失败的行号与原因。结果供编辑预览，点击保存后写入时间轴。 |
+| POST | `/v1/lyrics/jobs/{job_id}/lines/{index}/realign` | 歌曲关联任务使用歌曲当前默认文件，独立上传任务使用原任务音频，按指定毫秒区间重新对齐单行。JSON {start_ms,end_ms,replacement_text?}，replacement_text 可传入待保存的本行新词；202 Job 和 Location，轮询 result.line 得到全曲绝对字词时间。仅返回草稿，不自动保存整曲时间轴。 |
 | POST | `/v1/music/analyze` | 202 Job；分析已有 upload_id，完成后查询 analysis 端点。 |
 | POST | `/v1/music/analyze/file` | multipart 文件和分析选项；202 Job，始终异步。 |
 | POST | `/v1/music/generate` | YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 200 `{id,status,...result}`，失败 500 Job。 |
@@ -95,7 +97,8 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit` | 裁剪拼接/淡入淡出/增益，返回 `{saved,duration,backup,job}`。默认保留原件，overwrite=true 不保留备份；409 表示源变化/并发/保存失败。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/covers` | 管理 Bearer；JSON {name?,cover_base64,cover_mime}，PNG/JPEG/WebP 最多 5 MB，201 返回 {id,...封面列表}；上传新增版本，不自动选定，保留原图字节和元数据。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations` | 201 LyricTranslation；重复有效语言 409；已隐藏语言可重新创建。 |
-| POST | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 固定异步返回 202 Job；复用该歌曲已有 queued/running/succeeded 歌词任务，否则创建。 |
+| POST | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 固定异步返回 202 Job；使用歌曲当前默认播放文件；复用音源相同的 queued/running/succeeded 歌词任务，否则创建。 |
+| POST | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions/refresh` | 重新读取歌曲目录，更新可播放文件列表。返回值与列表接口相同。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/played` | 幂等记录播放，返回 `{played_indices}`；应在实际开始播放后调用。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/story` | 传完整音频和歌词快照到剧本服务，200 `{created,overwritten,plan,replayed?}`；transfer_id 为重试稳定 UUID，409 按 code 区分 karaoke_missing/already_sent/revision_conflict。 |
 | POST | `/v1/music/languages/backfill` | 管理 Bearer；按原歌词补填全部可见成功音乐歌曲，包括完整历史及导入；保留手动指定。返回 {updated,languages}，标注多语言/纯音乐/未识别，不伪造缺失歌词。 |
@@ -105,7 +108,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/music/workspaces` | 创建工作区，201 `{name}`；重名 409。 |
 | POST | `/v1/music/workspaces/rename` | 重命名并同步歌曲分组/专辑关系，200 `{name}`；不存在 404，名称冲突 409。 |
 | POST | `/v1/music/workspaces/{name}/songs/{job_id}/{index}` | 幂等加入专辑，须属于同工作区，返回完整专辑歌曲数组；position 追加到末尾。 |
-| POST | `/v1/playback` | JSON `{source}` 换取 `{url}`；接受结果文件、音效库、预设音色及任务参考音频的相对 URL；票据有效 6 小时，最多保留 256 项，重启后失效。 |
+| POST | `/v1/playback` | JSON `{source}` 换取 `{url}`；歌曲结果 URL 可用 song_default:true 请求本曲默认文件，传入 include_duration:true 可同时取得音频 duration_ms（无法读取时为 null），或用 /v1/music/jobs/{job_id}/songs/{index}/playback-versions/{version} 试听具体文件；接受结果文件、音效库、预设音色及任务参考音频的相对 URL；票据有效 6 小时，最多保留 256 项，重启后失效。 |
 | POST | `/v1/separate` | mode=speakers/music 返回单任务；both 异步 202 `{mode,jobs}`，同步 `{mode,status,jobs,files}`；部分提交失败保留 accepted jobs，见调用指南。 |
 | POST | `/v1/separate/file` | multipart file；mode/分段/时长为表单字段，wait 为查询参数；返回规则同 JSON 分离接口。 |
 | POST | `/v1/services/{name}/restart` | 重新校验并激活指定服务，返回服务状态对象；name 见音频调用指南。 |
@@ -115,14 +118,17 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/uploads` | multipart file；返回 `{upload_id, size}`。单文件最多 512 MiB；空文件 400，过大 413，格式不支持 415。 |
 | POST | `/v1/uploads/{upload_id}/audio-preview` | 返回 `{audio_base64}`，为最多 900 秒、24 kHz 单声道 PCM16 WAV；service 选择 FFmpeg 配置，不执行模型推理。 |
 | POST | `/v1/voice/convert` | Seed-VC 转换；wait=false 为 202 Job，wait=true 为同步结果。预设音色与参考上传只能二选一。 |
-| PUT | `/v1/config` | HTTP 200 `{saved: true, message}`；整体保存 Config，须再重启相应服务才能应用。 |
-| PUT | `/v1/lyrics/jobs/{job_id}/timing` | JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`，须匹配原行数，允许拼接文字完全一致的重新分词；保留原歌词及模型元数据。有效行范围优先保留；显式 end_ms:null 表示结束时间尚未设置，可保存且不从字词或试听回退推算。返回更新的 Job 并重写字幕导出；JSON 保留未完整定时行，LRC/SRT/ASS 跳过这些行。lines[].vocal_parts 可保存 male/female/chorus 多选声部；[] 清空，省略则保留已有标记。lines[].vocal_delivery 可单选 sung（唱）或 spoken（说），省略时保留已有值，旧行默认为 sung。 |
+| PUT | `/v1/config` | HTTP 200 `{saved: true, message}`。模型配置在重启相应服务后生效。省略 vocal_colors 时保留现有声部配色。 |
+| PUT | `/v1/config/vocal-colors` | 保存共享声部配色，立即生效。请求和响应均为 {female,male}，颜色使用 #RRGGBB。 |
+| PUT | `/v1/lyrics/jobs/{job_id}/timing` | JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`，须匹配原行数，允许保留原字、标点的重新分词，分词空白按原歌词还原。显式修改原文时同时传该行 edit_from_text（修改前的行文本）、新 text 和拼合后与新词一致的 words，成功后同步更新对应歌曲原文。有效行范围优先保留；显式 end_ms:null 表示结束时间尚未设置，可保存且不从字词或试听回退推算。返回更新的 Job 并重写字幕导出；JSON 保留未完整定时行，LRC/SRT/ASS 跳过这些行。lines[].vocal_parts 可保存 male/female/chorus 多选声部；[] 清空，省略则保留已有标记。lines[].vocal_delivery 可单选 sung（唱）或 spoken（说），省略时保留已有值，旧行默认为 sung。lines[].vocal_note 为该行可选的演绎补充说明，省略则保留原值，传入空字符串可清空。 |
 | PUT | `/v1/music/analysis/{analysis_id}/timeline` | 提交 TimelineEdit，返回更新后的 `{job,timeline,revision,stale}`；版本冲突/音源过期/未完成 409。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}` | 写入 SongMetadata 的 title/group 及可选 notes，返回更新后的 Job；notes 是不限字数的多行说明／备注，省略或 null 保留原值，空字符串清空；移动工作区会移除原工作区的专辑成员关系。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/annotation` | 写入严格整数 rating=0..5 和布尔 favorite；返回 `{rating,favorite}`。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/covers/selection` | 管理 Bearer；JSON {cover_id}，版本 ID 选定唯一歌曲封面，null 恢复专辑继承；返回封面列表。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/language` | 管理 Bearer；JSON {language}，语言代码手动指定，null 恢复按原歌词识别；返回 {language,source}。人工指定不被后续批量识别覆盖。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}` | 200 更新后的 LyricTranslation；PUT 只更新歌词，语言由 URL 标识。 |
+| PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyrics/text` | 使用 expected_lyrics_sha256 校验当前原文。recording_only=true 支持整篇修改，仅同步当前歌曲的原词和已有对齐时间轴。返回 lyrics、sha256、changed 和 timing_unchanged。原文版本过期返回 409。 |
+| PUT | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions/default` | 传入 {version} 保存该录音的桌面端默认播放版本。返回 {default}。 |
 | PUT | `/v1/music/workspaces/{name}/details` | 完整保存专辑文字信息，返回 details；title 必须非空，未传封面时保留原封面。 |
 | PUT | `/v1/music/workspaces/{name}/songs/{job_id}/{index}/lead` | 设置专辑唯一主打歌，须先加入专辑，返回专辑歌曲数组；无请求体。 |
 
@@ -321,7 +327,7 @@ HTTP 200 `{status: ok, app: local-ai-service, version}`；无需认证，不代�
 
 ### GET /mobile/api/songs/{job_id}/{index}/lyrics
 
-独立手机 Bearer；返回 {lyrics,lines,translations}，lines 仅含 text/start_ms/end_ms。读取最新非过期音源的时间轴，隐藏已删除翻译；不暴露任务路径，不启动识别或翻译生成。
+独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms，有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。
 
 实现：`apps/audio/server/music_mobile.py` → `song_lyrics`。
 
@@ -570,6 +576,32 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 返回 `{job: Job|null}`，仅取未标记音源过期的最新关联歌词任务。
 
 实现：`apps/audio/server/app.py` → `get_song_lyrics`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+无请求体。
+
+### GET /v1/music/jobs/{job_id}/songs/{index}/lyrics/text
+
+读取该录音原歌词及 sha256。
+
+实现：`apps/audio/server/music_lyric_text.py` → `get_text`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+无请求体。
+
+### GET /v1/music/jobs/{job_id}/songs/{index}/playback-versions
+
+返回该录音的可用音频文件列表 versions（id、name）和当前默认的版本 ID default。
+
+实现：`apps/audio/server/music_playback_versions.py` → `list_versions`。
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
@@ -977,7 +1009,7 @@ multipart file；lyrics 和 lyrics_file 二选一，wait 是查询参数；返�
 
 ### POST /v1/lyrics/jobs/{job_id}/lines/realign
 
-批量按草稿中的行起止逐字对齐。提交 lines 数组，每项包含 line_index、start_ms 和 end_ms。返回 202 Job 和 Location。轮询取得 result.lines 中的成功结果和 result.errors 中失败的行号与原因。结果供编辑预览，点击保存后写入时间轴。
+批量按草稿中的行起止逐字对齐，音源选择与单行接口相同。提交 lines 数组，每项包含 line_index、start_ms 和 end_ms。返回 202 Job 和 Location。轮询取得 result.lines 中的成功结果和 result.errors 中失败的行号与原因。结果供编辑预览，点击保存后写入时间轴。
 
 实现：`apps/audio/server/lyrics_realign.py` → `realign_lyrics_lines`。
 
@@ -989,7 +1021,7 @@ multipart file；lyrics 和 lyrics_file 二选一，wait 是查询参数；返�
 
 ### POST /v1/lyrics/jobs/{job_id}/lines/{index}/realign
 
-使用原任务音频的指定毫秒区间重新对齐单行。JSON {start_ms,end_ms}；202 Job 和 Location，轮询 result.line 得到全曲绝对字词时间。仅返回草稿，不自动保存整曲时间轴。
+歌曲关联任务使用歌曲当前默认文件，独立上传任务使用原任务音频，按指定毫秒区间重新对齐单行。JSON {start_ms,end_ms,replacement_text?}，replacement_text 可传入待保存的本行新词；202 Job 和 Location，轮询 result.line 得到全曲绝对字词时间。仅返回草稿，不自动保存整曲时间轴。
 
 实现：`apps/audio/server/lyrics_realign.py` → `realign_lyrics_line`。
 
@@ -1092,9 +1124,22 @@ YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 20
 
 ### POST /v1/music/jobs/{job_id}/songs/{index}/lyrics
 
-固定异步返回 202 Job；复用该歌曲已有 queued/running/succeeded 歌词任务，否则创建。
+固定异步返回 202 Job；使用歌曲当前默认播放文件；复用音源相同的 queued/running/succeeded 歌词任务，否则创建。
 
 实现：`apps/audio/server/app.py` → `align_song_lyrics`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+无请求体。
+
+### POST /v1/music/jobs/{job_id}/songs/{index}/playback-versions/refresh
+
+重新读取歌曲目录，更新可播放文件列表。返回值与列表接口相同。
+
+实现：`apps/audio/server/music_playback_versions.py` → `refresh_versions`。
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
@@ -1193,7 +1238,7 @@ YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 20
 
 ### POST /v1/playback
 
-JSON `{source}` 换取 `{url}`；接受结果文件、音效库、预设音色及任务参考音频的相对 URL；票据有效 6 小时，最多保留 256 项，重启后失效。
+JSON `{source}` 换取 `{url}`；歌曲结果 URL 可用 song_default:true 请求本曲默认文件，传入 include_duration:true 可同时取得音频 duration_ms（无法读取时为 null），或用 /v1/music/jobs/{job_id}/songs/{index}/playback-versions/{version} 试听具体文件；接受结果文件、音效库、预设音色及任务参考音频的相对 URL；票据有效 6 小时，最多保留 256 项，重启后失效。
 
 实现：`apps/audio/server/app.py` → `create_playback`。
 
@@ -1302,15 +1347,23 @@ Seed-VC 转换；wait=false 为 202 Job，wait=true 为同步结果。预设音�
 
 ### PUT /v1/config
 
-HTTP 200 `{saved: true, message}`；整体保存 Config，须再重启相应服务才能应用。
+HTTP 200 `{saved: true, message}`。模型配置在重启相应服务后生效。省略 vocal_colors 时保留现有声部配色。
 
 实现：`apps/audio/server/app.py` → `save_config`。
 
 请求体：`application/json`，必填；[Config](#model-config)。
 
+### PUT /v1/config/vocal-colors
+
+保存共享声部配色，立即生效。请求和响应均为 {female,male}，颜色使用 #RRGGBB。
+
+实现：`apps/audio/server/app.py` → `save_vocal_colors`。
+
+请求体：`application/json`，必填；[VocalColors](#model-vocalcolors)。
+
 ### PUT /v1/lyrics/jobs/{job_id}/timing
 
-JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`，须匹配原行数，允许拼接文字完全一致的重新分词；保留原歌词及模型元数据。有效行范围优先保留；显式 end_ms:null 表示结束时间尚未设置，可保存且不从字词或试听回退推算。返回更新的 Job 并重写字幕导出；JSON 保留未完整定时行，LRC/SRT/ASS 跳过这些行。lines[].vocal_parts 可保存 male/female/chorus 多选声部；[] 清空，省略则保留已有标记。lines[].vocal_delivery 可单选 sung（唱）或 spoken（说），省略时保留已有值，旧行默认为 sung。
+JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`，须匹配原行数，允许保留原字、标点的重新分词，分词空白按原歌词还原。显式修改原文时同时传该行 edit_from_text（修改前的行文本）、新 text 和拼合后与新词一致的 words，成功后同步更新对应歌曲原文。有效行范围优先保留；显式 end_ms:null 表示结束时间尚未设置，可保存且不从字词或试听回退推算。返回更新的 Job 并重写字幕导出；JSON 保留未完整定时行，LRC/SRT/ASS 跳过这些行。lines[].vocal_parts 可保存 male/female/chorus 多选声部；[] 清空，省略则保留已有标记。lines[].vocal_delivery 可单选 sung（唱）或 spoken（说），省略时保留已有值，旧行默认为 sung。lines[].vocal_note 为该行可选的演绎补充说明，省略则保留原值，传入空字符串可清空。
 
 实现：`apps/audio/server/app.py` → `save_lyrics_timing`。
 
@@ -1399,6 +1452,32 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 请求体：`application/json`，必填；[TranslationText](#model-translationtext)。
 
 声明的响应模型：HTTP 200，`application/json`，[LyricTranslation](#model-lyrictranslation)。
+
+### PUT /v1/music/jobs/{job_id}/songs/{index}/lyrics/text
+
+使用 expected_lyrics_sha256 校验当前原文。recording_only=true 支持整篇修改，仅同步当前歌曲的原词和已有对齐时间轴。返回 lyrics、sha256、changed 和 timing_unchanged。原文版本过期返回 409。
+
+实现：`apps/audio/server/music_lyric_text.py` → `edit_text`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[LyricTextEdit](#model-lyrictextedit)。
+
+### PUT /v1/music/jobs/{job_id}/songs/{index}/playback-versions/default
+
+传入 {version} 保存该录音的桌面端默认播放版本。返回 {default}。
+
+实现：`apps/audio/server/music_playback_versions.py` → `set_default`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[PlaybackDefault](#model-playbackdefault)。
 
 ### PUT /v1/music/workspaces/{name}/details
 
@@ -1590,6 +1669,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 
 | 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
 | --- | --- | --- | --- | --- |
+| `vocal_colors` | [VocalColors](#model-vocalcolors) | 否 | — | — |
 | `asr` | [AsrConfig](#model-asrconfig) | 否 | — | — |
 | `lyrics` | [LyricsConfig](#model-lyricsconfig) | 否 | — | — |
 | `auk` | [AukConfig](#model-aukconfig) | 否 | — | — |
@@ -1687,6 +1767,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | `lyrics` | string | 是 | — | minLength=1；maxLength=20000 |
 | `expected_lyrics_sha256` | string | 是 | — | pattern=^[a-f0-9]{64}$ |
 | `apply_to_all_recordings` | boolean | 否 | `false` | — |
+| `recording_only` | boolean | 否 | `false` | — |
 
 <a id="model-lyrictranslation"></a>
 ### LyricTranslation
@@ -1743,6 +1824,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | --- | --- | --- | --- | --- |
 | `start_ms` | integer | 是 | — | minimum=0.0 |
 | `end_ms` | integer | 是 | — | exclusiveMinimum=0.0 |
+| `replacement_text` | string / null | 否 | — | string: minLength=1；maxLength=20000 |
 | `line_index` | integer | 是 | — | minimum=0.0 |
 
 <a id="model-lyricslinerealignrequest"></a>
@@ -1754,6 +1836,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | --- | --- | --- | --- | --- |
 | `start_ms` | integer | 是 | — | minimum=0.0 |
 | `end_ms` | integer | 是 | — | exclusiveMinimum=0.0 |
+| `replacement_text` | string / null | 否 | — | string: minLength=1；maxLength=20000 |
 
 <a id="model-lyricsrequest"></a>
 ### LyricsRequest
@@ -1978,6 +2061,15 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | --- | --- | --- | --- | --- |
 | `lyrics` | string | 是 | — | minLength=1；maxLength=20000 |
 | `language` | string | 是 | — | minLength=2；maxLength=35 |
+
+<a id="model-playbackdefault"></a>
+### PlaybackDefault
+
+禁止未声明字段。
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `version` | string | 是 | — | minLength=1；maxLength=120 |
 
 <a id="model-scoreeditrequest"></a>
 ### ScoreEditRequest
@@ -2253,3 +2345,13 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | `inference_cfg_rate` | number / null | 否 | — | number: minimum=0.0；maximum=1.0 |
 | `length_adjust` | number / null | 否 | — | number: minimum=0.5；maximum=2.0 |
 | `seed` | integer | 否 | `42` | minimum=0.0；maximum=4294967295.0 |
+
+<a id="model-vocalcolors"></a>
+### VocalColors
+
+禁止未声明字段。
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `female` | string | 否 | `"#bf5744"` | pattern=^#[0-9a-fA-F]{6}$ |
+| `male` | string | 否 | `"#3876b4"` | pattern=^#[0-9a-fA-F]{6}$ |
