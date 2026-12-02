@@ -23,6 +23,11 @@ Object.defineProperty(dom.window.HTMLMediaElement.prototype,'paused',{get:()=>pa
 dom.window.HTMLMediaElement.prototype.play=async function(){paused=false;this.dispatchEvent(new Event('play'));};
 dom.window.HTMLMediaElement.prototype.pause=function(){paused=true;pauseCount++;this.dispatchEvent(new Event('pause'));};
 const {default:React,act}=await import('react');const{createRoot}=await import('react-dom/client');
+async function pressSpace(target,options={}){
+ const event=new dom.window.KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,cancelable:true,...options});
+ await act(()=>{target.dispatchEvent(event);});
+ return event.defaultPrevented;
+}
 const out=new URL('./.storyboard-player-test.mjs',import.meta.url);
 await build({entryPoints:['apps/story/src/StoryboardPlayer.tsx'],outfile:out.pathname.replace(/^\/([A-Za-z]:)/,'$1'),bundle:true,format:'esm',platform:'node',packages:'external',jsx:'automatic',loader:{'.css':'empty'},plugins:[{name:'stubs',setup(b){b.onResolve({filter:/^\.\/components$/},()=>({path:'components',namespace:'stub'}));b.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},args=>({contents:args.path==='api'?'export const request=(...args)=>globalThis.__request(...args);':'import React from "react";export const Modal=({children,title})=><div role="dialog" aria-label={title}>{children}</div>;',loader:'jsx',resolveDir:process.cwd()}));}}]});
 const helper=new URL('./.storyboard-time-test.mjs',import.meta.url);
@@ -31,7 +36,7 @@ try{
  const{StoryboardPlayer}=await import(out.href);const{storyboardTimeline,shotAtTime,storyboardImage,lyricAtTime,shotFrameDuration,shotScrollLeft}=await import(helper.href);
  assert.equal(shotFrameDuration(56/24,24),'2.08');assert.equal(shotFrameDuration(64/24,24),'2.16');assert.equal(shotFrameDuration(4.875,24),'4.21');assert.equal(shotFrameDuration(1.5,30),'1.15');assert.equal(shotFrameDuration(23.999999/24,24),'1.00');assert.equal(shotFrameDuration(NaN,24),'0.00');
  assert.equal(shotScrollLeft(0,200,20,100),undefined);assert.equal(shotScrollLeft(0,200,300,100),250);assert.equal(shotScrollLeft(250,200,0,100),0);
- const shots=[{id:'one',title:'眼睛',duration:3.5,image:'one.png',shot_size:'特写',angle:'平视',camera_move:'移焦'},{id:'two',title:'电话',duration:4,image:'two.png',shot_size:'近景',angle:'俯视',camera_move:'推近'}];
+ const shots=[{id:'one',title:'眼睛',description:'抬眼看向窗外。',duration:3.5,image:'one.png',shot_size:'特写',angle:'平视',camera_move:'移焦'},{id:'two',title:'电话',description:'放下手里的电话。',duration:4,image:'two.png',shot_size:'近景',angle:'俯视',camera_move:'推近'}];
  const plan={song_title:'测试',duration_ms:7500,audio:'song.wav',karaoke:{lines:[{text:'一句',start_ms:500,end_ms:2000},{text:'二句',start_ms:3500,end_ms:5000},{text:'未对齐',start_ms:null,end_ms:null}]}};
  const timeline=storyboardTimeline(shots);assert.equal(timeline.at(-1).end,7.5);assert.equal(shotAtTime(timeline,3.499).shot.id,'one');assert.equal(shotAtTime(timeline,3.5).shot.id,'two');assert.equal(shotAtTime(timeline,9).shot.id,'two');
  const disabled=storyboardTimeline([{...shots[0],disabled:true},shots[1]]);assert.equal(disabled[1].start,3.5);assert.equal(storyboardImage(disabled[0].shot),'');assert.equal(storyboardImage({...shots[0],hidden_images:['one.png'],images:['two.png']}),'two.png');assert.equal(lyricAtTime(plan,3.5),'二句');assert.equal(lyricAtTime(plan,5),'');
@@ -41,16 +46,33 @@ try{
  assert.equal(shotAtTime(fractional,32.707).shot.id,'one','do not move a genuinely earlier playback time across the cut');
  const root=createRoot(document.querySelector('#root'));const settle=async()=>act(async()=>{await new Promise(r=>setTimeout(r,15));});
  await act(()=>root.render(React.createElement(StoryboardPlayer,{pid:'p',title:'测试',plan,shots,width:1376,height:768,fps:24,onClose(){}})));await settle();
+ const details=()=>Array.from(document.querySelector('.sb-shot-details').children,node=>node.textContent);
+ assert.deepEqual(details(),['特写 · 平视 · 移焦','抬眼看向窗外。']);
  assert.deepEqual([...document.querySelectorAll('.sb-shot-duration')].map(e=>e.textContent),['时长：3.12','时长：4.00']);assert.equal(scrolls.length,0);
  let audio=document.querySelector('audio');assert(audio);Object.defineProperty(audio,'duration',{value:7.49,configurable:true});await act(()=>audio.dispatchEvent(new Event('loadedmetadata')));
  assert.equal(document.querySelector('.sb-stage').dataset.shotId,'one');assert.equal(document.querySelector('.sb-seek').max,'7.49');
  await act(()=>document.querySelector('.sb-controls .primary').click());assert.equal(document.querySelector('.sb-controls .primary').textContent,'暂停');
  await act(()=>{audio.currentTime=3.6;audio.dispatchEvent(new Event('timeupdate'));});await settle();assert.equal(document.querySelector('.sb-stage').dataset.shotId,'two');assert.equal(document.querySelector('.sb-caption').textContent,'二句');assert.equal(scrolls.at(-1).left,250);
+ assert.deepEqual(details(),['近景 · 俯视 · 推近','放下手里的电话。']);
  const scrollCount=scrolls.length;await act(()=>{audio.currentTime=3.7;audio.dispatchEvent(new Event('timeupdate'));});assert.equal(scrolls.length,scrollCount,'same shot must not repeatedly steal scrolling');
  await act(()=>document.querySelector('.sb-controls button').click());assert.equal(audio.currentTime,0);assert.equal(document.querySelector('.sb-stage').dataset.shotId,'one');assert.equal(scrolls.at(-1).left,0);
+ assert.deepEqual(details(),['特写 · 平视 · 移焦','抬眼看向窗外。']);
  await act(()=>document.querySelectorAll('.sb-shot-list button')[1].click());assert.equal(audio.currentTime,3.5);assert.equal(document.querySelector('.sb-stage').dataset.shotId,'two');
  await act(()=>document.querySelector('.sb-controls .primary').click());assert.equal(document.querySelector('.sb-controls .primary').textContent,'播放');
+ const shotButton=document.querySelectorAll('.sb-shot-list button')[1];
+ assert.equal(await pressSpace(shotButton),true);assert.equal(audio.paused,false);
+ assert.equal(await pressSpace(shotButton,{repeat:true}),true);assert.equal(audio.paused,false);
+ assert.equal(await pressSpace(shotButton,{ctrlKey:true}),false);assert.equal(audio.paused,false);
+ assert.equal(await pressSpace(document.querySelector('.sb-seek')),true);assert.equal(audio.paused,true);
+ assert.equal(audio.currentTime,3.5);
  assert(requests.includes('/v1/projects/p/song.wav'));assert(requests.includes('/v1/projects/p/one.png'));const before=pauseCount;
  await act(()=>root.unmount());assert(pauseCount>before);assert.equal(revoked.length,created.length);
+ assert.equal(await pressSpace(document.body),false);
+ const silentRoot=createRoot(document.querySelector('#root'));
+ await act(()=>silentRoot.render(React.createElement(StoryboardPlayer,{pid:'p',title:'测试',plan:{...plan,audio:''},shots,width:1376,height:768,onClose(){}})));
+ const dialog=document.querySelector('[role="dialog"]'),playButton=dialog.querySelector('.primary');
+ await pressSpace(dialog);assert.equal(playButton.textContent,'暂停');
+ await pressSpace(playButton);assert.equal(playButton.textContent,'播放');
+ await act(()=>silentRoot.unmount());
  console.log('PASS: exact cut boundaries, disabled timing, hidden images, lyric gaps, original-audio clock, seek/jump, play/pause and media cleanup.');
 }finally{await rm(out,{force:true});await rm(helper,{force:true});dom.window.close();}

@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
+import {useEffect,useMemo,useRef,useState,type CSSProperties,type KeyboardEvent} from 'react';
 import {Modal} from './components';
 import {request} from './api';
 import type {MVPlan,Shot} from './types';
@@ -56,7 +56,15 @@ export function StoryboardPlayer({pid,title,plan,shots,width,height,fps=24,onClo
   if(left!==undefined)list.scrollTo({left,behavior:'smooth'});
  },[current?.shot.id]);
  const ready=plan.audio?!!audioUrl&&!audioError:total>0;
- return <Modal wide title={title+' · 分镜预览'} onClose={onClose}>
+ function handlePlaybackKey(event:KeyboardEvent<HTMLDivElement>){
+  if(event.key!==' '||event.defaultPrevented||event.nativeEvent.isComposing||
+     event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const target=event.target;
+  if(target instanceof HTMLElement&&(target.isContentEditable||target.closest('textarea, select, input:not([type="range"])')))return;
+  event.preventDefault();
+  if(ready&&!event.repeat)void toggle();
+ }
+ return <div onKeyDown={handlePlaybackKey}><Modal wide title={title+' · 分镜预览'} onClose={onClose}>
  <div className="storyboard-player">
   <p className="sb-note">分镜图片随原曲切换，用于确认构图与节奏。尚未生成动态视频。</p>
   <div className="sb-stage" style={{'--sb-ratio':(width>0&&height>0?width/height:16/9)} as CSSProperties} data-shot-id={current?.shot.id||''}>
@@ -67,13 +75,16 @@ export function StoryboardPlayer({pid,title,plan,shots,width,height,fps=24,onClo
   <input className="sb-seek" type="range" aria-label="分镜播放进度" min={0} max={end||1} step={0.01} value={Math.min(time,end)} disabled={!items.length} onChange={e=>seek(Number(e.target.value))}/>
   <div className="sb-controls">
    <button type="button" disabled={!items.length||index===0} onClick={()=>seek(items[index-1].start)}>上一镜</button>
-   <button className="primary" type="button" disabled={!ready} onClick={()=>void toggle()}>{playing?'暂停':'播放'}</button>
+   <button className="primary" type="button" disabled={!ready} onClick={()=>void toggle()} aria-keyshortcuts="Space" title="空格键播放或暂停">{playing?'暂停':'播放'}</button>
    <button type="button" disabled={!items.length||index===items.length-1} onClick={()=>seek(items[index+1].start)}>下一镜</button>
-   <span>{current?[current.shot.shot_size,current.shot.angle,current.shot.camera_move].filter(Boolean).join(' · '):''}</span>
+   {current&&<div className="sb-shot-details">
+    <span>{[current.shot.shot_size,current.shot.angle,current.shot.camera_move].filter(Boolean).join(' · ')}</span>
+    {current.shot.description?.trim()&&<p className="sb-shot-description">{current.shot.description}</p>}
+   </div>}
   </div>
   {plan.audio&&<div className="sb-audio">{audioUrl?<audio ref={audio} controls preload="auto" src={audioUrl} aria-label="分镜原曲" onLoadedMetadata={e=>{const value=e.currentTarget.duration;if(Number.isFinite(value))setDuration(value);}} onTimeUpdate={e=>setTime(e.currentTarget.currentTime)} onSeeked={e=>setTime(e.currentTarget.currentTime)} onPlay={()=>{setAudioError('');setPlaying(true);}} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>{setPlaying(false);setAudioError('原曲无法解码，请检查音频文件。');}}/>:<span role="status">{audioError||'正在载入原曲…'}</span>}</div>}
   {audioError&&audioUrl&&<p role="alert" className="sb-error">{audioError}</p>}
   <nav ref={shotList} className="sb-shot-list" aria-label="分镜跳转">{items.map(item=><button type="button" key={item.shot.id} aria-current={index===item.index?'step':undefined} onClick={()=>seek(item.start)} title={playbackTime(item.start)+' · '+item.shot.title}>{item.index+1}<span>{item.shot.title}</span><small className="sb-shot-duration">时长：{shotFrameDuration(item.shot.duration,fps)}</small></button>)}</nav>
  </div>
- </Modal>;
+ </Modal></div>;
 }
