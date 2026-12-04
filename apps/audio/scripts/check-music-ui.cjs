@@ -14,18 +14,23 @@ const batch = {id:batchId,service:'music',status:'succeeded',created:1,error:nul
 const older = {...batch,id:'c'.repeat(32),created:0,request:{...batch.request,count:1,variation_action:'cover',source_job_id:batchId,source_audio_index:1},
   result:{model:'YuE2',files:[{...batch.result.files[0],title:'Song_0',url:`/v1/jobs/${'c'.repeat(32)}/files/0`}]}};
 let jobs = [batch,older];
+const workspaceNames=new Set(['','导入测试']);
+const checkStartup=process.argv.includes('--startup');
 const lyricTranslations = new Map();
+const generationModels = [{id:1,name:'YuE2'}, {id:2,name:'Studio v5'}];
+const songModels = new Map();
 let rejectNextTranslationSave = false;
 
 const imports = Array.from({length:205},(_,index)=>({
-  id:`suno-${index}`,service:'music',status:'succeeded',created:1750000000+index,error:null,
-  request:{import_source:'suno-library',title:`Imported ${index}`,style:'Original SUNO prompt',lyrics:'[Verse]\n原始歌词',description_prompt:'Original SUNO description',source_group:'SUNO 测试',source_duration:189.72,count:1},
-  song_metadata:{'0':{title:`Imported ${index}`,group:'SUNO 测试'}},
-  result:{model:'SUNO v5',files:index===0?[{title:'Imported 0',path:'D:/source/original.mp3',url:'/v1/jobs/suno-0/files/0',duration:189.72}]:[]}
+  id:`archive-${index}`,service:'music',status:'succeeded',created:1750000000+index,error:null,
+  request:{import_source:'archive-library',title:`Imported ${index}`,style:'Original style prompt',lyrics:'[Verse]\n原始歌词',description_prompt:'Original song description',source_group:'导入测试',source_duration:189.72,count:1},
+  song_metadata:{'0':{title:`Imported ${index}`,group:'导入测试'}},
+  result:{model:'Studio v5',files:index===0?[{title:'Imported 0',path:'D:/source/original.mp3',url:'/v1/jobs/archive-0/files/0',duration:189.72}]:[]}
 }));
 imports[0].request.title='Imported-cover-0';
 imports[0].result.files[0].duration=0; // Legacy result must fall back to known source duration.
 imports[1].request.source_duration=0; // Unknown duration must never look like a zero-length song.
+imports[0].result.model='Imported audio';
 let deletions = 0;
 let submitted;
 let stopped = 0;
@@ -41,20 +46,40 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({viewport:{width:1780,height:1000},permissions:['clipboard-read','clipboard-write']});
-    await context.addInitScript(()=>{
+    await context.addInitScript(startup=>{
       localStorage.setItem('local-ai-ui-language','zh-CN');
       localStorage.setItem('local-ai-draft-v1:main.tsx:page',JSON.stringify('music'));
-      localStorage.setItem('local-ai-draft-v1:main.tsx:musicWorkspace',JSON.stringify(''));
-    });
+      localStorage.setItem('local-ai-draft-v1:main.tsx:musicWorkspace',JSON.stringify(startup?'导入测试':''));
+    },checkStartup);
     const errors = [];
     const page = await context.newPage();
+    const listRequests=[];
+    let releaseBackground;
+    const background=new Promise(resolve=>{releaseBackground=resolve;});
     page.on('pageerror',error=>errors.push(error.message));
     await context.route('http://127.0.0.1:19876/**',async route=>{
       const request = route.request();
       const url = new URL(request.url());
       const services = Object.fromEntries(['music','tts','vc','sfx','denoise','separation','auk','lyrics','library'].map(name=>[name,{status:'ready',message:'',busy:false,pending_restart:false}]));
       let body;
+      if(checkStartup&&request.method()==='GET'&&['/v1/jobs','/v1/music/workspaces','/v1/music/collections/annotations'].includes(url.pathname))await background;
+      if(request.method()==='GET'&&['/v1/music/imports','/v1/music/library'].includes(url.pathname))listRequests.push(url);
       if (request.method()==='OPTIONS') body = {};
+      else if (url.pathname==='/v1/music/generation-models') {
+        if(request.method()==='POST'){
+          body={id:generationModels.length+1,name:request.postDataJSON().name};
+          generationModels.push(body);
+        }else body=generationModels;
+      }
+      else if(url.pathname.startsWith('/v1/music/generation-models/')){
+        body=generationModels.find(model=>model.id===Number(url.pathname.split('/').pop()));
+        body.name=request.postDataJSON().name;
+      }
+      else if(url.pathname.endsWith('/generation-model')){
+        const original=url.pathname.includes('/archive-0/')?null:url.pathname.includes('/archive-')?2:1;
+        if(request.method()==='PUT')songModels.set(url.pathname,request.postDataJSON().model_id);
+        body={models:generationModels,original_id:original,model_id:songModels.get(url.pathname)??original};
+      }
       else if (url.pathname.includes('/lyric-translations')) {
         const [base,language] = url.pathname.split('/lyric-translations');
         const rows = lyricTranslations.get(base) || [];
@@ -76,25 +101,38 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       else if (url.pathname==='/v1/music/jobs/'+batchId+'/songs/1/audio-edit') body={duration:20,revision:'zoom-fixture'};
       else if (url.pathname==='/v1/playback') body={url:'/v1/playback/audio-fixture.wav'};
       else if (url.pathname==='/v1/playback/audio-fixture.wav') {
-        await route.fulfill({status:200,contentType:'audio/wav',body:editorAudio,headers:{'Access-Control-Allow-Origin':'*'}});
+        const range=/^bytes=(\d+)-(\d*)$/.exec(request.headers().range || '');
+        const start=range ? Number(range[1]) : 0;
+        const end=range?.[2] ? Math.min(Number(range[2]),editorAudio.length-1) : editorAudio.length-1;
+        const headers={'Access-Control-Allow-Origin':'*','Accept-Ranges':'bytes'};
+        if(range)headers['Content-Range']=`bytes ${start}-${end}/${editorAudio.length}`;
+        await route.fulfill({status:range?206:200,contentType:'audio/wav',body:editorAudio.subarray(start,end+1),headers});
         return;
       }
       else if (url.pathname==='/v1/status') body = {services,current_job:null,queued:0};
       else if (url.pathname==='/v1/config') body = Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
       else if (url.pathname==='/v1/jobs') body = jobs;
-      else if (url.pathname==='/v1/music/imports') body = imports;
+      else if (url.pathname==='/v1/music/imports') body = imports.filter(job=>!url.searchParams.has('workspace')||job.request.source_group===url.searchParams.get('workspace'));
       else if (url.pathname.endsWith('/covers')) body={covers:[]};
+      else if (url.pathname.endsWith('/language') && request.method()==='PUT') {
+        body={language:request.postDataJSON().language ?? 'zh'};
+      }
+      else if (url.pathname.endsWith('/playback-versions/refresh') && request.method()==='POST') {
+        body={default:'alt',versions:[{id:'alt',name:'Refreshed.wav'}]};
+      }
+      else if (url.pathname.endsWith('/playback-versions')) body={default:null,versions:[]};
       else if (url.pathname.startsWith('/v1/music/workspaces/')&&url.pathname.endsWith('/songs')) body=[];
       else if (url.pathname===`/v1/music/jobs/${older.id}/source`) body={title:'Song_2',job_id:batchId,audio_index:1,group:'Original workspace',created:1,duration:62,model:'YuE2',style,lyrics,available:true,url:`/v1/jobs/${batchId}/files/1`};
-      else if (url.pathname==='/v1/music/jobs/suno-0/source') body=null;
+      else if (url.pathname==='/v1/music/jobs/archive-0/source') body=null;
       else if (url.pathname==='/v1/music/workspaces'&&request.method()==='POST'){
         const name=request.postDataJSON().name;
         if(name==='Existing'){
           await route.fulfill({status:409,json:{detail:'工作区已存在'},headers:{'Access-Control-Allow-Origin':'*'}});
           return;
         }
-        body={name};
+        workspaceNames.add(name);body={name};
       }
+      else if(url.pathname==='/v1/music/workspaces'&&url.searchParams.has('summary'))body=[...workspaceNames].map(name=>({name,count:name==='导入测试'?imports.length:name===''?3:0,updated:1}));
       else if (['/v1/voices','/v1/music/workspaces'].includes(url.pathname)) body = [];
       else if (url.pathname==='/v1/music/lora-options') body = {directory:'',directory_exists:true,files:[]};
       else if (url.pathname==='/v1/music/generate') {
@@ -125,7 +163,127 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       await route.fulfill({status:200,contentType:mime,body:fs.readFileSync(target)});
     });
     await page.goto(origin);
+    if(checkStartup){
+      await page.getByRole('article',{name:'查看歌曲详情：Imported 204',exact:true}).waitFor();
+      assert.ok(listRequests.length>=2&&listRequests.every(url=>url.searchParams.get('workspace')==='导入测试'));
+      assert.ok(listRequests.some(url=>url.pathname.endsWith('/imports')&&url.searchParams.get('metadata_only')==='true'));
+      releaseBackground();
+      await page.getByRole('button',{name:'Workspaces',exact:true}).click();
+      const card=page.locator('.workspace-collection-card').filter({has:page.getByRole('button',{name:'进入工作区 导入测试',exact:true})});
+      await card.getByText('205 首 / 音轨',{exact:true}).waitFor();
+      assert.ok(listRequests.every(url=>url.searchParams.has('workspace')),'The overview loads counts without fetching the entire library');
+      const search=page.getByRole('textbox',{name:'搜索工作区',exact:true});
+      await search.fill('Imported 204');
+      await card.waitFor();
+      assert.ok(listRequests.some(url=>!url.searchParams.has('workspace')),'Searching across workspaces can still find song titles');
+      assert.deepEqual(errors,[]);
+      console.log('Verified scoped startup while jobs and catalog were stalled, overview counts, and cross-workspace search.');
+      return;
+    }
     await page.locator('.music-song').nth(2).waitFor();
+    if(process.argv.includes('--generation-models')){
+      const nav=page.locator('nav');
+      const panel=page.locator('.song-details-panel');
+      const card=page.getByRole('article',{name:'查看歌曲详情：Imported 0',exact:true});
+      const tag=panel.getByRole('button',{name:/^编辑模型 · /});
+      const dialog=page.getByRole('dialog',{name:'编辑模型',exact:true});
+      const model=dialog.getByRole('combobox',{name:'模型名称',exact:true});
+      const save=dialog.getByRole('button',{name:'保存',exact:true});
+      const created=panel.locator('.song-details-meta time');
+      const duration=panel.locator('.song-details-meta .song-duration-meta');
+      const languageTag=panel.getByRole('button',{name:/^设置歌曲语言 · /});
+      const languageDialog=panel.getByRole('dialog',{name:'设置歌曲语言',exact:true});
+      const languageSelect=languageDialog.getByRole('combobox');
+      const saveLanguage=languageDialog.getByRole('button',{name:'保存',exact:true});
+      const settings=page.locator('details').filter({has:page.locator('summary').getByText('生成模型',{exact:true})});
+      await page.getByRole('button',{name:'Workspaces',exact:true}).click();
+      await page.getByRole('button',{name:'进入工作区 导入测试',exact:true}).click();
+      await card.press('Enter');
+      assert.equal(await tag.innerText(),'未设置');
+      assert.equal(await dialog.count(),0);
+      assert.equal(await panel.locator('.song-details-meta select').count(),0);
+      assert.doesNotMatch(await panel.innerText(),/生成模型|外部导入|音频引用原文件|Imported audio/);
+      const icon=tag.locator('svg');
+      assert.equal(await icon.evaluate(node=>getComputedStyle(node).opacity),'0');
+      const before=await created.boundingBox();
+      await tag.hover();
+      assert.equal(await icon.evaluate(node=>getComputedStyle(node).opacity),'1');
+      assert.deepEqual(await created.boundingBox(),before);
+      for(const width of [1060,1380,1780]){
+        await page.setViewportSize({width,height:1000});
+        const length=await duration.boundingBox(),time=await created.boundingBox(),badge=await tag.boundingBox();
+        const language=await languageTag.boundingBox();
+        assert.ok(length.x+length.width<=time.x && Math.abs(length.y+length.height/2-time.y-time.height/2)<2 &&
+          badge.y>=time.y+time.height && badge.x+badge.width<=language.x && Math.abs(badge.y-language.y)<2,
+          JSON.stringify({width,length,time,badge,language}));
+      }
+      await languageTag.hover();
+      assert.equal(await languageDialog.count(),0);
+      await languageTag.click();
+      assert.ok(await saveLanguage.isDisabled());
+      await languageSelect.selectOption('ja');
+      await languageDialog.getByRole('button',{name:'取消',exact:true}).click();
+      await languageTag.click();
+      assert.equal(await languageSelect.inputValue(),'und');
+      await languageSelect.selectOption('ja');
+      await saveLanguage.click();
+      await languageTag.filter({hasText:'日语'}).waitFor();
+      await languageTag.press('Enter');
+      await languageSelect.selectOption({label:'按歌词重新识别语言'});
+      await saveLanguage.click();
+      await languageTag.filter({hasText:'中文'}).waitFor();
+      await languageTag.click();
+      await page.keyboard.press('Escape');
+      await languageDialog.waitFor({state:'detached'});
+      assert.ok(await panel.isVisible());
+      const covers=panel.getByRole('region',{name:'歌曲封面',exact:true});
+      assert.doesNotMatch(await covers.innerText(),/未指定歌曲封面/);
+      await covers.getByRole('button',{name:'封面说明',exact:true}).hover();
+      await page.getByRole('tooltip').filter({hasText:'未指定歌曲封面'}).waitFor();
+      const refresh=panel.getByRole('button',{name:'刷新目录',exact:true});
+      assert.equal(await refresh.innerText(),'');
+      assert.equal(await refresh.locator('svg').count(),1);
+      await refresh.click();
+      await panel.getByText('Refreshed.wav',{exact:true}).waitFor();
+      await page.getByRole('tooltip').waitFor({state:'hidden'});
+      await tag.hover();
+      await icon.click();
+      assert.equal(await model.inputValue(),'');
+      assert.ok(await save.isDisabled());
+      await model.selectOption({label:'Studio v5'});
+      await dialog.getByRole('button',{name:'取消',exact:true}).click();
+      assert.equal(await tag.innerText(),'未设置');
+      assert.equal(songModels.size,0);
+      await tag.press('Enter');
+      await model.press('Escape');
+      await dialog.waitFor({state:'detached'});
+      assert.ok(await panel.isVisible());
+      await tag.click();
+      await model.selectOption({label:'Studio v5'});
+      await save.click();
+      await tag.filter({hasText:'Studio v5'}).waitFor();
+      await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
+      await nav.getByRole('button',{name:'应用设置'}).click();
+      await settings.locator('summary').click();
+      await settings.getByRole('textbox',{name:'模型名称'}).fill('妙音 Studio');
+      await settings.getByRole('button',{name:'添加模型'}).click();
+      await settings.getByRole('button',{name:'编辑「妙音 Studio」'}).waitFor();
+      await settings.getByRole('button',{name:'编辑「Studio v5」'}).click();
+      await settings.getByRole('textbox',{name:'模型名称'}).fill('Studio v5 Pro');
+      await settings.getByRole('button',{name:'保存',exact:true}).click();
+      await settings.getByRole('button',{name:'编辑「Studio v5 Pro」'}).waitFor();
+      await nav.getByRole('button',{name:'音乐生成'}).click();
+      await card.press('Enter');
+      await tag.filter({hasText:'Studio v5 Pro'}).waitFor();
+      await tag.click();
+      assert.equal(await model.locator('option:checked').textContent(),'Studio v5 Pro');
+      await model.selectOption({label:'妙音 Studio'});
+      await save.click();
+      await tag.filter({hasText:'妙音 Studio'}).waitFor();
+      assert.deepEqual(errors,[]);
+      console.log('Verified the tag row, language editing and detection, cover help, icon-only rescan, and model editing.');
+      return;
+    }
     if(process.argv.includes('--song-copy')){
       const details=page.locator('.song-details-panel');
       async function checkCopy(title,workspace){
@@ -141,8 +299,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       }
       await checkCopy('Song_2','未分组');
       await page.getByRole('button',{name:'Workspaces',exact:true}).click();
-      await page.getByRole('button',{name:'进入工作区 SUNO 测试',exact:true}).click();
-      await checkCopy('Imported 204','SUNO 测试');
+      await page.getByRole('button',{name:'进入工作区 导入测试',exact:true}).click();
+      await checkCopy('Imported 204','导入测试');
       assert.deepEqual(errors,[]);
       console.log('Verified title-only list copy, workspace/title detail copy, and no detail play button.');
       return;
@@ -206,8 +364,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     const bounds=await waveCanvas.boundingBox(),viewBounds=await wave.boundingBox();
     assert.ok(Math.abs(bounds.x-viewBounds.x)<1,JSON.stringify({bounds,viewBounds}));
     await waveCanvas.click({position:{x:Math.floor(bounds.width/2),y:100}});
-    const cursor=audioEditor.getByRole('spinbutton',{name:'定位',exact:true});
-    assert.ok(Math.abs(Number(await cursor.inputValue())-10)<.02);
+    const player=audioEditor.locator('audio');
+    assert.ok(Math.abs(await player.evaluate(node=>node.currentTime)-10)<.02);
     const zoomPoint=async()=>wave.evaluate(node=>{
       const z=Number(document.querySelector('.audio-editor-tools input[type=range]').value);
       return (node.scrollLeft+node.clientWidth/2-20)/(node.clientWidth*z-40)*20;
@@ -221,7 +379,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     await page.waitForFunction(()=>document.querySelector('.audio-editor-tools input[type=range]')?.value==='100');
     await wave.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
     await waveCanvas.click({position:{x:Math.floor(bounds.width/2),y:100}});
-    assert.ok(Number(await cursor.inputValue())>19.8);
+    assert.ok(await player.evaluate(node=>node.currentTime)>19.8);
     await audioEditor.getByRole('button',{name:'取消',exact:true}).click();
     await page.locator('.music-song').filter({hasText:'Song_2'}).click({position:{x:8,y:8}});
     const panel = page.locator('.song-details-panel');
@@ -264,8 +422,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(await lyricSection.getByRole('tabpanel').innerText(),lyrics);
     await lyricSection.getByRole('tab',{name:'原文',exact:true}).press('ArrowRight');
     assert.equal(await lyricSection.getByRole('tabpanel').innerText(),translatedLyrics);
-    await translationCard.getByRole('button',{name:'更多操作',exact:true}).click();
-    await page.getByRole('menuitem',{name:'修改歌词翻译',exact:true}).click();
+    await lyricSection.getByRole('tabpanel').hover();
+    await lyricSection.getByRole('button',{name:/^修改翻译 /}).click();
     const editTranslation=page.getByRole('dialog',{name:'编辑翻译',exact:true});
     assert.equal(await editTranslation.getByRole('combobox',{name:'翻译语言',exact:true}).isDisabled(),true);
     await editTranslation.getByRole('textbox').press('Escape');
@@ -307,9 +465,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     await page.locator('.music-song').filter({hasText:'Song_1'}).click({position:{x:8,y:8}});
     await panel.getByRole('button',{name:'添加翻译',exact:true}).waitFor();
     assert.equal(await panel.getByRole('tab').count(),1); // Same batch, different song.
-    await page.locator('.music-song').filter({hasText:'Song_1'}).getByRole('button',{name:'更多操作',exact:true}).click();
-    await page.getByRole('menuitem',{name:'修改歌词翻译',exact:true}).click();
-    await panel.getByText('尚未添加翻译，请先添加。',{exact:true}).waitFor();
+    assert.equal(await panel.getByRole('button',{name:/^修改翻译 /}).count(),0);
     assert.equal(await page.getByRole('dialog').count(),0);
 
     await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
@@ -385,11 +541,13 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     await page.getByRole('menuitem',{name:'删除歌曲',exact:true}).click();
     await dialog.getByRole('button',{name:'删除记录',exact:true}).click();
     await page.getByText('歌曲记录已删除',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'关闭提示',exact:true}).click();
     assert.equal(deletions,1);
     assert.equal(await page.locator('.music-song').filter({hasText:'Song_1'}).count(),0);
     assert.equal(await page.locator('.music-song').filter({hasText:'Song_2'}).count(),1);
     await page.getByRole('button',{name:'Workspaces',exact:true}).click();
-    await page.locator('.workspace-row').filter({hasText:'SUNO 测试'}).click();
+    await page.getByRole('button',{name:'进入工作区 导入测试',exact:true}).click();
+    await page.getByRole('article',{name:'查看歌曲详情：Imported 204',exact:true}).waitFor();
     assert.equal(await page.locator('.music-song').count(),205);
     const imported = page.locator('.music-song').filter({has:page.getByText('Imported 204',{exact:true})});
     assert.equal(await page.locator('.music-song').filter({has:page.getByText('Imported 1',{exact:true})}).locator('.song-duration-meta strong').innerText(),'—');
@@ -399,10 +557,10 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     await imported.click({position:{x:8,y:8}});
     await panel.waitFor();
     assert.equal(await panel.locator('.song-details-title').innerText(),'Imported 204');
-    assert.match(await panel.innerText(),/SUNO v5/);
+    await panel.getByRole('button',{name:'编辑模型 · Studio v5',exact:true}).waitFor();
     assert.match(await panel.innerText(),/仅歌曲信息/);
-    assert.match(await panel.innerText(),/Original SUNO prompt/);
-    assert.match(await panel.innerText(),/Original SUNO description/);
+    assert.match(await panel.innerText(),/Original style prompt/);
+    assert.match(await panel.innerText(),/Original song description/);
     assert.equal(await panel.locator('.song-details-lyrics').innerText(),'[Verse]\n原始歌词');
     assert.ok((await panel.locator('time').getAttribute('datetime')).startsWith('2025-'));
     assert.equal(await panel.getByRole('button',{name:'播放',exact:true}).count(),0);
@@ -427,7 +585,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(await page.locator('.source-song strong').innerText(),'Imported 0');
     await page.getByRole('button',{name:'Workspaces',exact:true}).click();
     const createButton=page.locator('.music-pane-header .workspace-create-button');
-    assert.equal(await createButton.innerText(),'创建工作区');
+    assert.equal(await createButton.getAttribute('aria-label'),'创建工作区');
     assert.equal(await page.locator('.workspace-list .workspace-create').count(),0);
     const buttonBounds=await createButton.boundingBox();
     const headerBounds=await page.locator('.music-song-panel>.music-pane-header').boundingBox();
@@ -448,10 +606,10 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(await nameInput.inputValue(),'Existing');
     await nameInput.fill('  New workspace  ');
     await createDialog.getByRole('button',{name:'确定',exact:true}).click();
-    await page.locator('.workspace-breadcrumb>strong').filter({hasText:'New workspace'}).waitFor();
+    await page.locator('.workspace-current-line .workspace-title').filter({hasText:'New workspace'}).waitFor();
     assert.equal(await createDialog.count(),0);
     await page.getByRole('button',{name:'Workspaces',exact:true}).click();
-    assert.equal(await page.locator('.workspace-row').filter({hasText:'New workspace'}).count(),1);
+    await page.getByRole('button',{name:'进入工作区 New workspace',exact:true}).waitFor();
     await createButton.click();
     await nameInput.press('Escape');
     assert.equal(await createDialog.count(),0);
@@ -463,6 +621,6 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.match(await translationApi.innerText(),/PUT/);
     assert.match(await translationApi.locator('pre').innerText(),/"language": "zh-CN"/);
     assert.deepEqual(errors,[]);
-    console.log('Built UI verified: actual 100x waveform zoom, pointer mapping and Ctrl-wheel anchoring, lyric translation tabs, add/edit/delete/retry, keyboard switching, per-song isolation, responsive details, copying, generation, deletion, all 205 SUNO imports, metadata-only songs, original prompt/lyrics/date/model/duration.');
+    console.log('Built UI verified: actual 100x waveform zoom, pointer mapping and Ctrl-wheel anchoring, lyric translation tabs, add/edit/delete/retry, keyboard switching, per-song isolation, responsive details, copying, generation, deletion, all 205 imported songs, metadata-only songs, original prompt/lyrics/date/model/duration.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

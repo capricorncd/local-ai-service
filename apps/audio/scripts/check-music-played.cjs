@@ -6,13 +6,13 @@ const {chromium} = require('C:/Users/capri/.cache/codex-runtimes/codex-primary-r
 // Real playback in the built UI, with isolated audio and API fixtures.
 const dist = path.resolve(__dirname, '../dist');
 const song = (id,title,imported=false,count=1) => ({id,service:'music',status:'succeeded',created:1,error:null,
-  request:{title,count,...(imported?{import_source:'suno-library'}:{})},played_indices:[],
+  request:{title,count,...(imported?{import_source:'archive-library'}:{})},played_indices:[],
   result:{files:Array.from({length:count},(_,index)=>({title:count===1?title:`${title}_${index+1}`,path:`/test/${id}-${index}.wav`,url:`/v1/jobs/${id}/files/${index}`,duration:2}))}});
 const native = song('a'.repeat(32),'Native',false,2);
 native.lyrics_indices=[1];
-const imported = song('suno-original','Imported');
-imported.request.import_source='suno-library';
-const cover = song('suno-cover','Imported Cover',true);
+const imported = song('archive-original','Imported');
+imported.request.import_source='archive-library';
+const cover = song('archive-cover','Imported Cover',true);
 cover.request.variation_action='cover';
 const imports=[imported,cover];
 const jobs=[native];
@@ -56,8 +56,10 @@ audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
       else if(url.pathname==='/v1/music/collections/annotations') body={annotations:[]};
       else if(url.pathname==='/v1/music/lora-options') body={directory:'',directory_exists:true,files:[]};
       else if(['/v1/voices','/v1/music/workspaces'].includes(url.pathname)) body=[];
-      else if(url.pathname==='/v1/music/jobs/suno-cover/source') body=null;
+      else if(url.pathname==='/v1/music/jobs/archive-cover/source') body=null;
       else if(url.pathname.endsWith('/covers')) body={covers:[]};
+      else if(url.pathname.endsWith('/generation-model')) body={models:[],original_id:null,model_id:null};
+      else if(url.pathname.endsWith('/playback-versions')) body={versions:[],default:null};
       else if(url.pathname.endsWith('/lyric-translations')) body={translations:[]};
       else if(/^\/v1\/music\/jobs\/[^/]+\/songs\/\d+\/lyrics$/.test(url.pathname)){
         const [,id,index]=url.pathname.match(/jobs\/([^/]+)\/songs\/(\d+)/);
@@ -105,14 +107,14 @@ audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
     await card('Imported').locator('.actions>button').first().click();
     await page.waitForFunction(()=>[...document.querySelectorAll('.music-song')].some(card=>card.querySelector('.song-title>strong')?.textContent==='Imported'&&!card.querySelector('.song-title-tag').classList.contains('unplayed')));
     assert.notEqual(await tag('Imported').evaluate(node=>getComputedStyle(node).backgroundColor),unplayedColor);
-    assert.deepEqual(saved,[['suno-original',0]]);
+    assert.deepEqual(saved,[['archive-original',0]]);
     assert.ok((await tag('Imported Cover').getAttribute('class')).includes('unplayed'));
     await advanceTo('Imported Cover');
     await tag('Imported Cover').locator('xpath=self::*[not(contains(@class,"unplayed"))]').waitFor();
     await advanceTo('Native_1');
     await tag('Native_1').locator('xpath=self::*[not(contains(@class,"unplayed"))]').waitFor();
     assert.ok((await tag('Native_2').getAttribute('class')).includes('unplayed'));
-    assert.deepEqual(saved,[['suno-original',0],['suno-cover',0],[native.id,0]]);
+    assert.deepEqual(saved,[['archive-original',0],['archive-cover',0],[native.id,0]]);
     await page.reload();await tag('Imported').waitFor();
     for(const title of ['Imported','Imported Cover','Native_1'])assert.ok(!(await tag(title).getAttribute('class')).includes('unplayed'));
     assert.ok((await tag('Native_2').getAttribute('class')).includes('unplayed'));

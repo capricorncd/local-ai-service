@@ -1,13 +1,13 @@
-const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
-const {chromium}=require('D:/projects/suno-downloader/node_modules/playwright');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
+  ? path.join(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES,'playwright') : 'playwright');
 const dist=path.resolve(__dirname,'../dist'),id='a'.repeat(32),pid='b'.repeat(32);
 const song={id,service:'music',status:'succeeded',created:1,error:null,request:{title:'MV UI Song',style:'Cinematic rock',lyrics:'Hello world',count:1},result:{model:'Test',files:[{title:'MV UI Song',path:'D:/test.wav',url:`/v1/jobs/${id}/files/0`,duration:62.84}]}};
 const karaoke={duration_ms:62840,language:'en',review_count:0,warnings:[],lines:[{text:'Hello world',start_ms:0,end_ms:2000,needs_review:false,words:[{text:'Hello world',start_ms:0,end_ms:2000,needs_review:false}]}]};
 let ready=false,alignment='queued',plans=[],sent=[];
-const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://localhost'),file=path.resolve(dist,'.'+(url.pathname==='/'?'/index.html':url.pathname));if(!file.startsWith(dist+path.sep)||!fs.existsSync(file))return res.writeHead(404).end();res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css'})[path.extname(file)]||'application/octet-stream');fs.createReadStream(file).pipe(res);});
+const origin='http://127.0.0.1:1420';
 (async()=>{
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await chromium.launch();
  try{
   const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -18,7 +18,12 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
    else if(url.pathname==='/v1/status')body={services,current_job:null,queued:0};
    else if(url.pathname==='/v1/config')body=Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
    else if(url.pathname==='/v1/jobs')body=[song];
-   else if(['/v1/music/imports','/v1/voices','/v1/music/workspaces'].includes(url.pathname))body=[];
+   else if(['/v1/music/imports','/v1/voices','/v1/music/workspaces','/v1/music/library','/v1/music/albums'].includes(url.pathname))body=[];
+   else if(url.pathname==='/v1/music/collections/annotations')body={annotations:[]};
+   else if(url.pathname.endsWith('/covers'))body={covers:[]};
+   else if(url.pathname.endsWith('/lyric-translations'))body={translations:[]};
+   else if(url.pathname.endsWith('/generation-model'))body={models:[],original_id:null,model_id:null};
+   else if(url.pathname.endsWith('/playback-versions'))body={versions:[],default:null};
    else if(url.pathname==='/v1/music/lora-options')body={files:[],directory_exists:true};
    else if(url.pathname.endsWith('/songs/0/story')){
     if(request.method()==='POST'){const payload=request.postDataJSON();sent.push(payload);const old=plans[0];plans=[{project_id:pid,project_name:'MV Test',episode_id:'c'.repeat(32),title:payload.title,revision:(old?.revision||0)+1,import_version:(old?.import_version||0)+1}];body={created:!old,overwritten:!!old,plan:plans[0]};}
@@ -30,7 +35,13 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
    else throw Error('Unexpected API '+request.method()+' '+url.pathname);
    await route.fulfill({status:200,json:body,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'}});
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await context.route(origin+'/**',async route=>{
+   const pathname=new URL(route.request().url()).pathname;
+   const file=path.resolve(dist,'.'+(pathname==='/'?'/index.html':pathname));
+   if(!file.startsWith(dist+path.sep)||!fs.existsSync(file))return route.fulfill({status:404,body:''});
+   return route.fulfill({path:file,contentType:({'.html':'text/html','.js':'text/javascript','.css':'text/css'})[path.extname(file)]});
+  });
+  await page.goto(origin);
   const card=page.locator('.music-song').first();await card.waitFor();
   assert.equal(await card.locator('.song-created-meta').count(),0);
   assert.equal(await card.locator('.song-duration-meta').innerText(),'01:02.840');
@@ -45,5 +56,5 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
   await open();dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'发送',exact:true}).click();await dialog.getByRole('button',{name:'继续发送',exact:true}).click();await dialog.getByText('已发送到分镜管理。',{exact:true}).waitFor();assert.equal(sent.length,2);assert.equal(sent[1].overwrite,true);assert.equal(sent[1].expected_revision,1);assert.equal(sent[1].allow_without_karaoke,false);assert.match(await dialog.innerText(),/v2/);
   assert.deepEqual(errors,[]);
   console.log('Music → Story UI passed: card timing, menu order, explicit Karaoke bypass, alignment close cancels send, duplicate abort and confirmed overwrite.');
- }finally{await browser.close();server.close();}
-})().catch(error=>{console.error(error);process.exitCode=1;server.close();});
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
