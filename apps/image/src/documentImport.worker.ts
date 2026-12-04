@@ -47,7 +47,7 @@ async function psdDocument(buffer:ArrayBuffer,name:string):Promise<ImportedDocum
   visit(psd.children??[]);
   if((psd.bitsPerChannel??8)>8)warnings.add(`${psd.bitsPerChannel} 位 PSD 已转换为 8 位 RGBA`);
   const metadata={format:'PSD',bits_per_channel:psd.bitsPerChannel,source_xmp:psd.imageResources?.xmpMetadata};
-  if(complex){const pixels=getCompositeImageData(psd);if(!pixels)throw Error('PSD 含不受支持的复杂样式且没有合并预览，请在 Photoshop 中保存兼容预览后重试');warnings.add('PSD 含复杂图层样式、剪贴或图层组混合，已按文件保存的合并预览导入为单个图层');return {width:psd.width,height:psd.height,layers:[await layer(pixels,name,name,metadata)],warnings:[...warnings]};}
+  if(complex){const pixels=getCompositeImageData(psd);if(!pixels)throw Error('PSD 含不受支持的复杂样式且没有合并预览，请在源文件中保存合并预览后重试');warnings.add('PSD 含复杂图层样式、剪贴或图层组混合，已按文件保存的合并预览导入为单个图层');return {width:psd.width,height:psd.height,layers:[await layer(pixels,name,name,metadata)],warnings:[...warnings]};}
   const layers:Layer[]=[];
   for(const {value:p,visible,path} of leaves){
     if(p.left!==undefined&&Math.abs(p.left)>20000||p.top!==undefined&&Math.abs(p.top)>20000)throw Error('PSD 图层位置超出支持范围');
@@ -67,7 +67,7 @@ async function psdDocument(buffer:ArrayBuffer,name:string):Promise<ImportedDocum
 }
 
 // Parse bounded classic-TIFF IFDs before decoding. Large, unrelated private tags
-// (including Photoshop layer payloads) are never expanded into JavaScript arrays.
+// (including embedded layer data) are never expanded into JavaScript arrays.
 function tiffDirectories(buffer:ArrayBuffer){
   const v=new DataView(buffer),le=v.getUint16(0)===0x4949;if(!le&&v.getUint16(0)!==0x4d4d)throw Error('TIFF 文件头无效');
   const u16=(at:number)=>v.getUint16(at,le),u32=(at:number)=>v.getUint32(at,le);
@@ -75,7 +75,7 @@ function tiffDirectories(buffer:ArrayBuffer){
   const wanted=new Set([254,256,257,258,259,262,266,273,274,277,278,279,284,317,320,322,323,324,325,338,339,347,512,513,514,515,519,520,521]);
   const directories:Record<string,any>[]=[],seen=new Set<number>();let at=u32(4);
   while(at){if(seen.has(at)||directories.length>=50)throw Error('TIFF 页数超过 50 或目录循环');seen.add(at);if(at+2>buffer.byteLength)throw Error('TIFF 目录不完整');const count=u16(at);if(count>4096||at+2+count*12+4>buffer.byteLength)throw Error('TIFF 目录无效');const ifd:Record<string,any>={};
-    for(let i=0;i<count;i++){const entry=at+2+i*12,tag=u16(entry),type=u16(entry+2),n=u32(entry+4);if(tag===37724)ifd.photoshopLayers=true;
+    for(let i=0;i<count;i++){const entry=at+2+i*12,tag=u16(entry),type=u16(entry+2),n=u32(entry+4);if(tag===37724)ifd.hasLayerData=true;
       if([270,700].includes(tag)){if(n>1_000_000)throw Error('TIFF 来源元数据超过 1 MB');const start=n<=4?entry+8:u32(entry+8);if(start+n>buffer.byteLength)throw Error('TIFF 来源元数据不完整');(ifd.sourceMetadata??={})[tag===700?'XMP':'Description']=new TextDecoder().decode(new Uint8Array(buffer,start,n)).replace(/\0+$/,'');}
       if(!wanted.has(tag))continue;
       const bytes=({1:1,3:2,4:4,7:1} as Record<number,number>)[type];if(!bytes||n>200000)throw Error('TIFF 图像参数无效');const start=bytes*n<=4?entry+8:u32(entry+8);if(start+bytes*n>buffer.byteLength)throw Error('TIFF 标签数据不完整');const values=[];for(let j=0;j<n;j++)values.push(bytes===1?v.getUint8(start+j):bytes===2?u16(start+j*2):u32(start+j*4));ifd['t'+tag]=values;
@@ -119,7 +119,7 @@ async function tiffDocument(buffer:ArrayBuffer,name:string):Promise<ImportedDocu
     const orientation=p.t274?.[0]??1;if(!Number.isInteger(orientation)||orientation<1||orientation>8)throw Error('TIFF 方向参数无效');let pixel:PixelData={width:w,height:h,data};
     if(orientation!==1){const source=canvas(pixel),c=new OffscreenCanvas(orientation>=5?h:w,orientation>=5?w:h),ctx=c.getContext('2d')!;const transforms=[[1,0,0,1,0,0],[-1,0,0,1,w,0],[-1,0,0,-1,w,h],[1,0,0,-1,0,h],[0,1,1,0,0,0],[0,1,-1,0,h,0],[0,-1,-1,0,h,w],[0,-1,1,0,0,w]];ctx.setTransform(...transforms[orientation-1] as [number,number,number,number,number,number]);ctx.drawImage(source,0,0);pixel=ctx.getImageData(0,0,c.width,c.height);}
     const l=await layer(pixel,ifds.length===1?name:`${name} · 第 ${i+1} 页`,name,{format:'TIFF',bits_per_channel:bits[0],source_metadata:p.sourceMetadata});l.visible=i===0;layers.push(l);delete p.data;
-    if(bits[0]>8)warnings.add('16 位 TIFF 已转换为 8 位 RGBA');if(photo===5)warnings.add('CMYK TIFF 已按通用公式转换为 RGB，未应用印刷 ICC 色彩管理');if(p.photoshopLayers)warnings.add('TIFF 中的 Photoshop 专有图层按合并图像导入');
+    if(bits[0]>8)warnings.add('16 位 TIFF 已转换为 8 位 RGBA');if(photo===5)warnings.add('CMYK TIFF 已按通用公式转换为 RGB，未应用印刷 ICC 色彩管理');if(p.hasLayerData)warnings.add('TIFF 中的嵌入图层按合并图像导入');
   }
   if(layers.length>1)warnings.add('TIFF 各页作为独立图层导入，默认只显示第一页');
   return {width:layers[0].width,height:layers[0].height,layers,warnings:[...warnings]};
