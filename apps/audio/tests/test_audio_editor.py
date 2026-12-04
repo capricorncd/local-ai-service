@@ -11,7 +11,7 @@ from server.audio_editor import probe
 
 @pytest.fixture
 def editor(tmp_path,monkeypatch):
-    async def start(self):pass
+    async def start(self, *, background=False):pass
     monkeypatch.setattr(Manager,'start',start)
     app=create_app(tmp_path/'app',token='edit-test');manager=app.state.manager
     path=tmp_path/'song.wav'
@@ -51,6 +51,33 @@ def test_validation_does_not_change_source(editor):
         assert path.read_bytes()==original
     assert c.get(route,headers={'Authorization':''}).status_code==401
     assert c.get('/v1/music/jobs/song/songs/-1/audio-edit').status_code==404
+
+def test_loudness_compares_actual_edits_without_writing(editor):
+    client,path,original,_ = editor
+    route = '/v1/music/jobs/song/songs/0/audio-edit'
+    rev = client.get(route).json()['revision']
+    edit = {'revision':rev, 'clips':[{'start':0,'end':2}], 'gain_db':-6}
+    response = client.post(route+'/loudness', json=edit)
+    assert response.status_code == 200, response.text
+    before, after = (response.json()[key] for key in ('original','edited'))
+    assert before['true_peak_dbtp'] == pytest.approx(20*math.log10(.2), abs=.1)
+    for key in before:
+        assert after[key]-before[key] == pytest.approx(-6, abs=.15)
+    edit.update(gain_db=0, fade_out=1.5)
+    assert client.post(route+'/loudness', json=edit).json()['edited']['integrated_lufs'] < before['integrated_lufs'] - 1
+    assert client.post(route+'/loudness', json={**edit,'revision':'stale'}).status_code == 409
+    assert path.read_bytes() == original and not list(path.parent.glob('*original*'))
+
+def test_loudness_of_silence_is_nullable(editor):
+    client,path,_,_ = editor
+    with wave.open(str(path),'wb') as out:
+        out.setparams((1,2,48000,0,'NONE','not compressed'))
+        out.writeframes(bytes(96000))
+    route = '/v1/music/jobs/song/songs/0/audio-edit'
+    edit = {'revision':client.get(route).json()['revision'], 'clips':[{'start':0,'end':1}]}
+    result = client.post(route+'/loudness', json=edit)
+    assert result.status_code == 200, result.text
+    assert result.json()['original'] == result.json()['edited'] == {'integrated_lufs':None,'true_peak_dbtp':None}
 
 def test_render_failure_preserves_original(editor,monkeypatch):
     c,path,original,_=editor;route='/v1/music/jobs/song/songs/0/audio-edit';rev=c.get(route).json()['revision']

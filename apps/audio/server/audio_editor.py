@@ -1,6 +1,7 @@
 """Local, optimistic audio edits. Render first, then atomically replace the source."""
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -37,7 +38,7 @@ def probe(ffmpeg, path):
     data=json.loads(r.stdout);stream=data['streams'][0]
     return {'duration':float(data['format']['duration']), 'sample_rate':int(stream['sample_rate']), 'channels':stream['channels']}
 
-def render(ffmpeg, source, target, edit, duration):
+def edit_filters(edit, duration):
     previous=0
     for clip in edit.clips:
         if clip.start < previous or clip.end <= clip.start or clip.end > duration + .02:
@@ -52,9 +53,29 @@ def render(ffmpeg, source, target, edit, duration):
     if edit.fade_in:tail.append(f'afade=t=in:st=0:d={edit.fade_in}')
     if edit.fade_out:tail.append(f'afade=t=out:st={total-edit.fade_out}:d={edit.fade_out}')
     filters.append('[joined]'+(','.join(tail) if tail else 'anull')+'[out]')
+    return ';'.join(filters)
+
+def measure_loudness(ffmpeg, path, graph):
+    # loudnorm reports its input measurements separately from its output.
+    result = subprocess.run(
+        [ffmpeg, '-nostdin', '-hide_banner', '-nostats', '-i', str(path),
+         '-filter_complex', graph + 'loudnorm=print_format=json[measured]',
+         '-map', '[measured]', '-f', 'null', '-'],
+        capture_output=True, check=True, timeout=600,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+    )
+    log = result.stderr.decode('utf-8', errors='replace')
+    stats, _ = json.JSONDecoder().raw_decode(log[log.rfind('{'):])
+    def reading(key):
+        value = float(stats[key])
+        return value if math.isfinite(value) else None
+    return {'integrated_lufs': reading('input_i'), 'true_peak_dbtp': reading('input_tp')}
+
+def render(ffmpeg, source, target, edit, duration):
+    graph = edit_filters(edit, duration)
     codecs={'.wav':['-c:a','pcm_s24le'],'.mp3':['-c:a','libmp3lame','-q:a','2'],'.flac':['-c:a','flac'],'.m4a':['-c:a','aac','-b:a','256k'],'.ogg':['-c:a','libvorbis','-q:a','6']}
     if source.suffix.lower() not in codecs:raise HTTPException(422,'当前编辑支持 WAV、MP3、FLAC、M4A、OGG')
-    subprocess.run([ffmpeg,'-nostdin','-v','error','-y','-i',str(source),'-filter_complex',';'.join(filters),'-map','[out]','-map_metadata','0',*codecs[source.suffix.lower()],str(target)],check=True,capture_output=True,timeout=600,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+    subprocess.run([ffmpeg,'-nostdin','-v','error','-y','-i',str(source),'-filter_complex',graph,'-map','[out]','-map_metadata','0',*codecs[source.suffix.lower()],str(target)],check=True,capture_output=True,timeout=600,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
 
 def register_audio_editor(app, manager, secured):
     lock=threading.Lock()
@@ -70,6 +91,25 @@ def register_audio_editor(app, manager, secured):
         _,path=source(job_id,index)
         try:return {**probe(manager.active.music.ffmpeg,path),'revision':revision(path)}
         except (OSError,subprocess.SubprocessError,ValueError,KeyError):raise HTTPException(422,'无法读取音频，请检查 FFmpeg 配置')
+    @app.post('/v1/music/jobs/{job_id}/songs/{index}/audio-edit/loudness', dependencies=secured)
+    def loudness(job_id: str, index: int, edit: AudioEdit):
+        _, path = source(job_id, index)
+        try:
+            if revision(path) != edit.revision:
+                raise HTTPException(409, '源音频已变化，请重新打开编辑器')
+            ffmpeg = manager.active.music.ffmpeg
+            duration = probe(ffmpeg, path)['duration']
+            graph = edit_filters(edit, duration)
+            original = measure_loudness(ffmpeg, path, '[0:a:0]')
+            clip = edit.clips[0]
+            unchanged = (len(edit.clips) == 1 and clip.start == 0 and abs(clip.end - duration) < 1e-6
+                         and not (edit.fade_in or edit.fade_out or edit.gain_db))
+            edited = original if unchanged else measure_loudness(ffmpeg, path, graph + ';[out]')
+            if revision(path) != edit.revision:
+                raise HTTPException(409, '源音频已变化，请重新打开编辑器')
+            return {'original': original, 'edited': edited}
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+            raise HTTPException(422, '无法测量响度，请检查 FFmpeg 配置')
     @app.post('/v1/music/jobs/{job_id}/songs/{index}/audio-edit',dependencies=secured)
     def save(job_id:str,index:int,edit:AudioEdit):
         if not lock.acquire(blocking=False):raise HTTPException(409,'其他音频正在保存，请稍后重试')
