@@ -35,7 +35,7 @@ def build_app(tmp_path, monkeypatch):
         db.execute('INSERT INTO music_song_trash VALUES (?,?,?,?)', ('song-1', 0, '', 0))
         db.execute('INSERT INTO music_trash VALUES (?,?,?)', ('song-2', '', 0))
         db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,NULL)', ('import-missing', 'music', 'succeeded', 0, 0,
-            json.dumps({'title': 'Missing import', 'import_source': 'suno', 'source_group': ''}), '{"files":[]}'))
+            json.dumps({'title': 'Missing import', 'import_source': 'library', 'source_group': ''}), '{"files":[]}'))
     manager.create_music_workspace('测试 专辑')
     manager.create_music_workspace('Empty')
     manager.edit_song('song-0', 0, 'Renamed', '测试 专辑')

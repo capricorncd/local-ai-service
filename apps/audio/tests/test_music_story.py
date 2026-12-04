@@ -135,13 +135,13 @@ def test_karaoke_duplicate_confirmation_new_version_history_and_retry(handoff):
     assert store.load(project['id']).revision == revision
 
 
-def test_imported_suno_song_matches_prior_library_handoff(handoff):
+def test_imported_song_matches_prior_library_handoff(handoff):
     sender, recipient, manager, store, project, audio = handoff
     with connect(manager.db_path) as db:
         request = json.loads(db.execute('SELECT request FROM jobs WHERE id=?', ('music-song',)).fetchone()[0])
-        request.update(import_source='suno-library', source_key='workspace::suno-id', source_duration=3)
+        request.update(import_source='archive-library', source_key='workspace::track-id', source_duration=3)
         db.execute('UPDATE jobs SET request=? WHERE id=?', (json.dumps(request), 'music-song'))
-    original = recipient.post(f'/v1/projects/{project["id"]}/mv/plans', json={'song_key': 'workspace::suno-id', 'song_title': 'Song', 'title': '旧计划'}).json()
+    original = recipient.post(f'/v1/projects/{project["id"]}/mv/plans', json={'song_key': 'workspace::track-id', 'song_title': 'Song', 'title': '旧计划'}).json()
     plans = sender.get(ROUTE).json()['plans']
     assert plans[0]['episode_id'] == original['plan']['episode_id']
     payload = send_payload(project, allow_without_karaoke=True)

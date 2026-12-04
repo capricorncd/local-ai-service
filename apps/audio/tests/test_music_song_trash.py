@@ -94,7 +94,7 @@ def test_active_sibling_does_not_block_selected_song_deletion(tmp_path, monkeypa
 
 
 def imported_song(manager, root, job_id, audio=None, attachments=()):
-    request = {'import_source':'suno-library','source_key':job_id,'source_root':str(root),
+    request = {'import_source':'archive-library','source_key':job_id,'source_root':str(root),
                'source_duration':3,'source_files':[{'path':p} for p in attachments]}
     files = [] if not audio else [{'path':str(root/audio),'duration':3,'url':f'/v1/jobs/{job_id}/files/0'}]
     with connect(manager.db_path) as db:

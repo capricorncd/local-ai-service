@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import HTTPException, Response, UploadFile, File, Form
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from domain import Chapter, Episode, MVPlan, MVStep, uid
+from domain import Chapter, Episode, LEGACY_LIBRARY_SOURCE, MVPlan, MVSource, MVStep, uid
 
 STAGES = {
     'lyrics': '歌词对齐', 'script': '剧本设计', 'storyboard': '分镜设计',
@@ -39,7 +39,7 @@ class ProgressUpdate(BaseModel):
 
 
 class AudioTransfer(ImportSong):
-    source: Literal['suno', 'audio'] = 'audio'
+    source: MVSource = 'audio'
     source_job_id: str = Field(min_length=1, max_length=200)
     source_audio_index: int = Field(ge=0)
     karaoke: dict | None = None
@@ -76,7 +76,7 @@ def summary(project, episode):
 
 def register_mv_api(app, store, secured):
     @app.get('/v1/mv/plans', dependencies=secured, tags=['MV'])
-    def list_plans(song_key: str | None = None, source: Literal['suno', 'audio'] | None = None):
+    def list_plans(song_key: str | None = None, source: MVSource | None = None):
         plans, unavailable = [], []
         for pid in store.roots:
             try:
@@ -102,7 +102,7 @@ def register_mv_api(app, store, secured):
             p = store.load(id)
             for c in p.chapters:
                 for e in c.episodes:
-                    if e.mv and e.mv.source == 'suno' and e.mv.song_key == req.song_key:
+                    if e.mv and e.mv.source == 'library' and e.mv.song_key == req.song_key:
                         return {'created': False, 'plan': summary(p, e)}
             chapter = next((c for c in p.chapters if c.title == 'MV 制作计划'), None)
             if chapter is None:
@@ -113,7 +113,7 @@ def register_mv_api(app, store, secured):
                                    '## 风格提示词\n' + (req.style_prompt or '（暂无风格提示词）')])
             e = Episode(title=title, script=script, mv=mv)
             chapter.episodes.append(e)
-            p = store.save(id, p, 'Suno · 加入 MV 制作计划', mv_control=True)
+            p = store.save(id, p, '音乐库 · 加入 MV 制作计划', mv_control=True)
             response.status_code = 201
             return {'created': True, 'plan': summary(p, e)}
 
@@ -167,12 +167,18 @@ def register_mv_api(app, store, secured):
             if not total:
                 raise HTTPException(422, '音频文件为空')
             content = req.model_dump(exclude={'overwrite', 'expected_revision', 'transfer_id'})
-            digest = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False, allow_nan=False).encode() + audio_digest.digest()).hexdigest()
+            def fingerprint(source):
+                metadata = json.dumps({**content, 'source': source}, sort_keys=True, ensure_ascii=False, allow_nan=False)
+                return hashlib.sha256(metadata.encode() + audio_digest.digest()).hexdigest()
+
+            digest = fingerprint(req.source)
             with store.lock:
                 p = store.load(id)
                 e = next((e for c in p.chapters for e in c.episodes if e.mv and (e.mv.source, e.mv.song_key) == (req.source, req.song_key)), None)
                 if e and e.mv.transfer_id == req.transfer_id:
-                    if e.mv.transfer_fingerprint != digest:
+                    if e.mv.transfer_fingerprint != digest and not (
+                        req.source == 'library' and e.mv.transfer_fingerprint == fingerprint(LEGACY_LIBRARY_SOURCE)
+                    ):
                         raise HTTPException(409, '相同发送标识不能用于不同内容，请重新发起发送')
                     return {'created': False, 'overwritten': False, 'replayed': True, 'plan': summary(p, e)}
                 if e and not req.overwrite:

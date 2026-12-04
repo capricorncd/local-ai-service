@@ -16,7 +16,7 @@ def seed(manager):
         for job_id, service, status, request, files in [
             ('song', 'music', 'succeeded', {'lyrics': '[Verse]\nOriginal lyrics', 'count': 2}, [{}, {}]),
             ('other', 'music', 'succeeded', {'lyrics': 'Another song'}, [{}]),
-            ('import', 'music', 'succeeded', {'import_source': 'suno-library', 'lyrics': 'Imported lyrics'}, []),
+            ('import', 'music', 'succeeded', {'import_source': 'archive-library', 'lyrics': 'Imported lyrics'}, []),
             ('pending', 'music', 'queued', {}, [{}]),
             ('speech', 'tts', 'succeeded', {}, [{}]),
             ('no-songs', 'music', 'succeeded', {}, []),

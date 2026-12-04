@@ -449,16 +449,20 @@ function App() {
     useEffect(() => { if (page === 'logs' && online)
         api('/v1/logs').then(setLogs).catch(e => notify(String(e))); }, [page, online, jobs]);
     const markingPlayed = useRef(new Set<string>());
-    async function markMusicPlayed(source: string) {
-        source=recordingSource(source);
-        const job = jobs.find(j => j.service === 'music' && j.result?.files.some(f => f.url === source));
-        const imported = source.match(/^\/v1\/jobs\/((?:suno-|import-)[^/]+)\/files\/(\d+)$/);
-        if (!job && !imported) return;
-        const jobId = job?.id || imported![1];
-        const index = job ? job.result!.files.findIndex(f => f.url === source) : Number(imported![2]);
+    async function markMusicPlayed(url: string) {
+        const source = recordingSource(url);
+        const job = jobs.find(j => j.result?.files.some(f => f.url === source));
+        const file = /^\/v1\/jobs\/([^/]+)\/files\/(\d+)$/.exec(source);
+        if (job ? job.service !== 'music' : !file) return;
+        const jobId = job?.id || file![1];
+        const index = job ? job.result!.files.findIndex(f => f.url === source) : Number(file![2]);
         if (job?.played_indices?.includes(index) || playedSources.has(source) || markingPlayed.current.has(source)) return;
         markingPlayed.current.add(source);
         try {
+            if (!job && source === url && !playbackQueue.current.some(track => track.url === url && track.songDefault)) {
+                const archived = await api('/v1/jobs/' + jobId);
+                if (archived.service !== 'music' || archived.played_indices?.includes(index)) return;
+            }
             const result = await api(`/v1/music/jobs/${jobId}/songs/${index}/played`, {method:'POST'});
             setPlayedSources(current => new Set([...current,source]));
             setJobs(current => current.map(j => j.id === jobId ? {...j, played_indices: result.played_indices} : j));

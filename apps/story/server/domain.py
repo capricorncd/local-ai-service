@@ -1,8 +1,8 @@
 import json
 import re
 import uuid
-from typing import Literal
-from pydantic import BaseModel, Field, model_validator, ConfigDict
+from typing import Annotated, Literal
+from pydantic import BaseModel, BeforeValidator, Field, model_validator, ConfigDict
 
 
 def uid():
@@ -42,8 +42,14 @@ class MVStep(BaseModel):
     updated_at: str = ''
 
 
+# Stored in version-1 project files and used by older transfer clients.
+LEGACY_LIBRARY_SOURCE = 'suno'
+MVSource = Annotated[Literal['library', 'audio'], BeforeValidator(
+    lambda value: 'library' if value == LEGACY_LIBRARY_SOURCE else value)]
+
+
 class MVPlan(BaseModel):
-    source: Literal['suno', 'audio'] = 'suno'
+    source: MVSource = 'library'
     song_key: str = Field(min_length=1, max_length=500)
     song_title: str = ''
     lyrics: str = Field(default='', max_length=20000)

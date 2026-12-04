@@ -14,7 +14,7 @@ export function MVPlanPanel({pid,plan,shots=[],width=1376,height=768,fps=24,onUp
  const [preview,setPreview]=useState(false);
  const [stage,setStage]=useState('lyrics'),[status,setStatus]=useState<MVStatus>(plan.steps.lyrics?.status||'pending'),[note,setNote]=useState(plan.steps.lyrics?.note||''),[saving,setSaving]=useState(false);
  function selectStage(value:string){setStage(value);setStatus(plan.steps[value]?.status||'pending');setNote(plan.steps[value]?.note||'');}
- return <details className="mv-plan-panel" open><summary>{plan.source==='audio'?'音频 APP':'Suno'} · MV 制作计划 <span>{plan.song_title} · v{plan.import_version||1}</span></summary>
+ return <details className="mv-plan-panel" open><summary>{plan.source==='audio'?'音频 APP':'音乐库'} · MV 制作计划 <span>{plan.song_title} · v{plan.import_version||1}</span></summary>
   <p className="hint">歌词和风格提示词已带入正文。制作在本应用继续；进度由你手动登记。覆盖发送前的版本可在项目历史中查看。</p>
   <ol className="mv-step-list">{stages.map(([id,label])=><li key={id} data-status={plan.steps[id]?.status||'pending'}><b>{label}</b><span>{statuses[plan.steps[id]?.status||'pending']}</span></li>)}</ol>
   <div className="mv-progress-form"><label>制作阶段<AutocompleteSelect aria-label="MV 制作阶段" value={stage} disabled={saving} onChange={e=>selectStage(e.target.value)}>{stages.map(([id,label])=><option key={id} value={id}>{label}</option>)}</AutocompleteSelect></label>

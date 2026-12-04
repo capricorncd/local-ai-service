@@ -64,5 +64,5 @@ def test_uploaded_cover_retains_original_filename_and_streams_reference_without_
 
 def test_imported_cover_without_recorded_parent_does_not_guess_by_title(tmp_path):
     with TestClient(create_app(tmp_path / 'app', token='secret')) as client:
-        add(client.app.state.manager, 'imported', {'import_source': 'suno-library', 'title': 'Song-cover-01'}, [])
+        add(client.app.state.manager, 'imported', {'import_source': 'archive-library', 'title': 'Song-cover-01'}, [])
         assert client.get('/v1/music/jobs/imported/source', headers={'Authorization': 'Bearer secret'}).json() is None

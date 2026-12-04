@@ -46,8 +46,8 @@ def test_saved_zero_import_is_repaired_persisted_and_original_untouched(tmp_path
     manager = Manager(tmp_path / 'home')
     audio = wav(tmp_path / 'manual.wav')
     original = audio.read_bytes()
-    request = {'import_source': 'suno-library', 'title': 'Manual', 'source_duration': 0, 'source_time_kind': 'file_modified'}
-    result = {'files': [{'path': str(audio), 'duration': 0, 'external': True}], 'model': 'SUNO Library'}
+    request = {'import_source': 'archive-library', 'title': 'Manual', 'source_duration': 0, 'source_time_kind': 'file_modified'}
+    result = {'files': [{'path': str(audio), 'duration': 0, 'external': True}], 'model': 'Archive Library'}
     with connect(manager.db_path) as db:
         db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)', ('manual', 'music', 'succeeded', 123, 123, json.dumps(request), json.dumps(result), None))
     song = manager.job('manual') if read_single else manager.imported_music()[0]

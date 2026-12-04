@@ -371,7 +371,7 @@ Playback mode cycles from Play in order (no repeat, default) → Repeat one → 
 
 ## Lyrics recognition and karaoke timing
 
-The Lyrics alignment panel accepts audio/video and optional TXT, LRC or Suno JSON lyrics, provides synchronized preview, and exports JSON/LRC/SRT/ASS. Local applications can upload audio and optional lyrics through `/v1/lyrics/align/file`, then retrieve millisecond timing data through the shared job API.
+The Lyrics alignment panel accepts audio/video and optional TXT, LRC or JSON lyrics files, provides synchronized preview, and exports JSON/LRC/SRT/ASS. Local applications can upload audio and optional lyrics through `/v1/lyrics/align/file`, then retrieve millisecond timing data through the shared job API.
 
 Install the isolated runtime with `scripts/setup-lyrics.ps1`; use `-DownloadModel` explicitly to download the model. See [Lyrics API](docs/lyrics-api.md) for authentication, uploads, polling and the timing schema.
 

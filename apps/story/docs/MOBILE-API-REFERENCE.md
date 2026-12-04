@@ -236,7 +236,7 @@ JSON `{secret}`；200 `{status}`，批准后包含 token；错误 secret 或过�
 
 | 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
 | --- | --- | --- | --- | --- |
-| `source` | `"suno"`、`"audio"` | 否 | `"suno"` | — |
+| `source` | `"library"`、`"audio"` | 否 | `"library"` | — |
 | `song_key` | string | 是 | — | minLength=1；maxLength=500 |
 | `song_title` | string | 否 | `""` | — |
 | `lyrics` | string | 否 | `""` | maxLength=20000 |

@@ -1,10 +1,14 @@
+import hashlib
+import json
 import sys
+from contextlib import closing
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 from app import create_app
+from domain import LEGACY_LIBRARY_SOURCE
 
 
 @pytest.fixture
@@ -18,7 +22,7 @@ def service(tmp_path):
 
 
 def payload(**changes):
-    return dict(song_key='工作区::suno-id', song_title='原始歌名', title='自定义 MV 剧本',
+    return dict(song_key='工作区::track-id', song_title='原始歌名', title='自定义 MV 剧本',
                 lyrics='[Verse]\n第一句\n第二句', style_prompt='electronic, cinematic\n夜色',
                 duration_ms=123456, instrumental=False, **changes)
 
@@ -41,7 +45,7 @@ def test_import_preserves_existing_content_and_is_idempotent(service):
     assert episode['mv']['style_prompt'] == payload()['style_prompt']
     assert plan['episode_id'] == episode['id'] and plan['project_id'] == p['id']
     assert plan['progress'] == 0 and plan['status'] == 'pending' and plan['progress_mode'] == 'manual'
-    assert store.versions(p['id'])[0]['reason'] == 'Suno · 加入 MV 制作计划'
+    assert store.versions(p['id'])[0]['reason'] == '音乐库 · 加入 MV 制作计划'
     # A retry must not replace a renamed/edited script or create a duplicate.
     episode['title'] = '后来修改的标题'
     episode['script'] = '已经在编辑的剧本'
@@ -89,3 +93,33 @@ def test_per_project_identity_and_empty_optional_data(service, tmp_path):
         assert r.status_code == 201
     assert len(c.get('/v1/mv/plans').json()['plans']) == 2
     assert c.post('/v1/projects/' + p['id'] + '/mv/plans', json={**payload(), 'title': '   '}).status_code == 422
+
+
+def test_legacy_project_lookup_and_transfer_retry(service):
+    client, project, store = service
+    base = '/v1/projects/' + project['id'] + '/mv'
+    content = {**payload(), 'source': LEGACY_LIBRARY_SOURCE, 'source_job_id': 'archive-01',
+               'source_audio_index': 0, 'karaoke': None}
+    request = {**content, 'transfer_id': '1' * 32}
+    audio = b'test audio'
+    files = {'file': ('track.wav', audio, 'audio/wav')}
+    first = client.post(base + '/transfers', data={'payload': json.dumps(request)}, files=files)
+    assert first.status_code == 200 and first.json()['plan']['source'] == 'library'
+    # Restore the source and fingerprint as written by the previous file format.
+    doc = store.load(project['id']).model_dump()
+    mv = doc['chapters'][-1]['episodes'][0]['mv']
+    mv['source'] = LEGACY_LIBRARY_SOURCE
+    metadata = json.dumps(content, sort_keys=True, ensure_ascii=False).encode()
+    mv['transfer_fingerprint'] = hashlib.sha256(metadata + hashlib.sha256(audio).digest()).hexdigest()
+    with closing(store.connect()) as db, db:
+        db.execute('UPDATE projects SET document=? WHERE id=?', (json.dumps(doc), project['id']))
+    for source in ('library', LEGACY_LIBRARY_SOURCE):
+        result = client.get('/v1/mv/plans', params={'song_key': mv['song_key'], 'source': source})
+        assert result.json()['plans'] == [first.json()['plan']]
+    assert client.get('/v1/mv/plans', params={'source': 'unknown'}).status_code == 422
+    assert client.post(base + '/plans', json=payload()).json()['created'] is False
+    request['source'] = 'library'
+    replay = client.post(base + '/transfers', data={'payload': json.dumps(request)}, files=files)
+    assert replay.json()['replayed'] and replay.json()['plan'] == first.json()['plan']
+    changed = client.post(base + '/transfers', data={'payload': json.dumps({**request, 'title': '改名'})}, files=files)
+    assert changed.status_code == 409

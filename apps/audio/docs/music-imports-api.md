@@ -6,15 +6,15 @@
 
 ```json
 {
-  "root_directory":"D:/Music/SUNO",
+  "root_directory":"D:/Music/Imports",
   "songs":[{
-    "source_key":"suno:歌曲唯一ID",
+    "source_key":"library:歌曲唯一ID",
     "title":"Cute Little Problem",
     "workspace":"One More Replay",
     "audio_path":"One More Replay/Cute Little Problem.wav",
     "attachments":["One More Replay/lyrics.txt"],
     "created_at":"2026-11-07T11:00:00+09:00",
-    "model":"Suno",
+    "model":"示例模型 v1",
     "style":"pop, elastic bass, crisp drums",
     "lyrics":"原文歌词",
     "description":"原平台生成说明",
@@ -33,7 +33,7 @@ audio_path 和 attachments 必须为根目录内现有文件的相对路径，�
 ```json
 {
   "added":1, "skipped":0,
-  "songs":[{"source_key":"suno:歌曲唯一ID","id":"import-...","status":"added"}],
+  "songs":[{"source_key":"library:歌曲唯一ID","id":"import-...","status":"added"}],
   "backup":".../import-backups/before-music-import-....sqlite3"
 }
 ```

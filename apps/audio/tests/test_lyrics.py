@@ -90,7 +90,7 @@ def test_imported_song_alignment_badge_uses_current_successful_result(tmp_path):
             db.execute('INSERT INTO jobs (id,service,status,created,updated,request,result,error) VALUES (?,?,?,?,?,?,?,?)',
                        (job_id, service, status, 1, 1, json.dumps(request), json.dumps(result), None))
         for song_id in song_ids:
-            insert(song_id, 'music', 'succeeded', {'title': song_id, 'import_source': 'suno-library', 'lyrics': 'Hello'}, {'files': []})
+            insert(song_id, 'music', 'succeeded', {'title': song_id, 'import_source': 'archive-library', 'lyrics': 'Hello'}, {'files': []})
         for song_id, status, stale in [('aligned-import', 'succeeded', False), ('stale-import', 'succeeded', True), ('pending-import', 'running', False)]:
             insert('lyrics-'+song_id, 'lyrics', status, {'source_job_id': song_id, 'source_audio_index': 0, 'source_audio_stale': stale},
                    {'karaoke': {'lines': []}} if status=='succeeded' else None)
@@ -137,7 +137,7 @@ def test_invalid_and_auth(client):
     assert c.post('/v1/lyrics/align',json={'upload_id':'x','lyrics':'x'*20001}).status_code==422
     assert not captured
 
-def test_suno_json_import(client):
+def test_lyrics_json_import(client):
     c,captured=client
     metadata=json.dumps({'lyrics':'你好\n你好','prompt':'not lyrics','url':'not fetched'},ensure_ascii=False).encode('utf-8')
     r=c.post('/v1/lyrics/align/file',files={'file':('song.wav',b'RIFF'), 'lyrics_file':('song.json',metadata,'application/json')})

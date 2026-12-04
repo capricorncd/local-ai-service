@@ -31,7 +31,5 @@
 
 - [中国乐器介绍](https://www.china.org.cn/olympics/kms/2008-08/08/content_16165432.htm)：参考古筝、笛子、二胡等配器描述。
 - [WJEC Rock and Pop 教学资料](https://resource.download.wjec.co.uk/vtc/2020-21/el20-21_8-32/eng/aos-b-knowledge-organiser.pdf)：参考摇滚与流行的配器、节奏和结构。
-- [Ableton：Tempo and genre](https://learningmusic.ableton.com/make-beats/tempo-and-genre.html)：速度是曲风特征之一，不存在所有风格共用的单一 BPM。
-- [Ableton：Ambient](https://www.ableton.com/en/blog/collections/ambient/)：参考氛围音乐的持续音与声音空间描述。
 
 Q版古风、动漫流行、电影配乐等为便于创作的场景组合，不是严格的音乐分类。

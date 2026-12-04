@@ -1,8 +1,5 @@
 import {useId} from 'react';
 import {Autocomplete} from '../../../packages/ui/src/Autocomplete';
-// Terminology references:
-// https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles.html
-// https://www.adobe.com/creativecloud/video/discover/low-key-vs-high-key-lighting.html
 export const shotPresets={
  shot_size:['大远景','远景','全景','中全景','中景','中近景','近景','特写','大特写'],
  angle:['平视','俯拍','仰拍','顶视（鸟瞰）','贴地仰拍','倾斜角度（荷兰角）','过肩视角','主观视角（POV）'],

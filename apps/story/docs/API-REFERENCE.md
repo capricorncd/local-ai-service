@@ -49,7 +49,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/projects/{id}/jobs/{jid}/apply` | JSON `{revision}`；200 新 Project；任务须完成。asset/shot 图片写回目标；speech 校验对白及 speaker；board 总览图不能 apply，返回 422；版本/内容冲突 409。 |
 | POST | `/v1/projects/{id}/jobs/{jid}/cancel` | 无请求体；向图片/音频服务取消并返回 StoryJob，终态原样返回。 |
 | POST | `/v1/projects/{id}/media` | multipart file，200 `{path,metadata,name,metadata_status,warning}`；path 为项目内 media 相对路径。图片最多 4000 万像素，PNG 元数据缺失时记录 unavailable。 |
-| POST | `/v1/projects/{id}/mv/plans` | 创建无音频 Suno MV 计划，首次 201 `{created:true,plan}`，相同 Suno song_key 重试 200 `{created:false,plan}`，不覆盖既有进度。 |
+| POST | `/v1/projects/{id}/mv/plans` | 根据音乐库歌曲信息创建无音频 MV 计划，首次 201 `{created:true,plan}`，同一音乐库 song_key 重试 200 `{created:false,plan}`，不覆盖既有进度。 |
 | POST | `/v1/projects/{id}/mv/transfers` | multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan}`，幂等重试追加 replayed=true；完整音源持久化，95 MiB 上限；覆盖须 overwrite 与 expected_revision。 |
 | POST | `/v1/projects/{id}/speech` | 200 StoryJob；仅合成指定镜头 dialogue，revision 冲突 409；不自动覆盖分镜音频。 |
 | POST | `/v1/projects/{id}/transactions` | 200 `{revision,updated,ids,project}`；1..200 个 create/update/delete 操作原子提交，一次增版；任一失败全部不生效。 |
@@ -112,7 +112,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `song_key` | query | string / null | 否 | — | — |
-| `source` | query | `"suno"`、`"audio"` / null | 否 | — | — |
+| `source` | query | `"library"`、`"audio"` / null | 否 | — | — |
 | `authorization` | header | string | 否 | `""` | — |
 
 无请求体。
@@ -519,7 +519,7 @@ multipart file，200 `{path,metadata,name,metadata_status,warning}`；path 为�
 
 ### POST /v1/projects/{id}/mv/plans
 
-创建无音频 Suno MV 计划，首次 201 `{created:true,plan}`，相同 Suno song_key 重试 200 `{created:false,plan}`，不覆盖既有进度。
+根据音乐库歌曲信息创建无音频 MV 计划，首次 201 `{created:true,plan}`，同一音乐库 song_key 重试 200 `{created:false,plan}`，不覆盖既有进度。
 
 实现：`apps/story/server/mv_plans.py` → `import_song`。
 
@@ -656,7 +656,7 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 | `style_prompt` | string | 否 | `""` | maxLength=20000 |
 | `duration_ms` | integer | 否 | `0` | minimum=0；maximum=3600000 |
 | `instrumental` | boolean | 否 | `false` | — |
-| `source` | `"suno"`、`"audio"` | 否 | `"audio"` | — |
+| `source` | `"library"`、`"audio"` | 否 | `"audio"` | — |
 | `source_job_id` | string | 是 | — | minLength=1；maxLength=200 |
 | `source_audio_index` | integer | 是 | — | minimum=0 |
 | `karaoke` | object / null | 否 | `null` | — |
@@ -766,7 +766,7 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 
 | 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
 | --- | --- | --- | --- | --- |
-| `source` | `"suno"`、`"audio"` | 否 | `"suno"` | — |
+| `source` | `"library"`、`"audio"` | 否 | `"library"` | — |
 | `song_key` | string | 是 | — | minLength=1；maxLength=500 |
 | `song_title` | string | 否 | `""` | — |
 | `lyrics` | string | 否 | `""` | maxLength=20000 |

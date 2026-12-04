@@ -21,7 +21,7 @@ def parse_lyrics_file(content, filename):
         raise ValueError('歌词文件不得超过 100 KB')
     suffix = Path(filename or '').suffix.lower()
     if suffix not in ('.txt', '.lrc', '.json'):
-        raise ValueError('歌词文件仅支持 UTF-8 TXT、LRC 或 Suno JSON')
+        raise ValueError('歌词文件仅支持 UTF-8 TXT、LRC 或 JSON')
     try:
         text = content.decode('utf-8-sig')
         if suffix == '.json':

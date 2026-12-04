@@ -67,8 +67,9 @@ async def story_request(method, path, **kwargs):
 
 def identity(song, index):
     request = song['request']
-    if request.get('import_source') == 'suno-library' and request.get('source_key'):
-        return 'suno', request['source_key']
+    origin = request.get('import_source') or ''
+    if (origin == 'library' or origin.endswith('-library')) and request.get('source_key'):
+        return 'library', request['source_key']
     return 'audio', f'{song["id"]}:{index}'
 
 

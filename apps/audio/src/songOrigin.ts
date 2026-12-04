@@ -4,7 +4,8 @@ export function isCoverSong(job:SongJob,index=0) {
     const request=job.request;
     if(request.variation_action)return request.variation_action==='cover';
     if(request.reference_audio_path)return !request.source_job_id||request.mode==='melody';
-    if(request.import_source==='suno-library'){
+    const origin=request.import_source;
+    if(typeof origin==='string' && (origin==='library' || origin.endsWith('-library'))){
         const title=String((request.song_titles as string[]|undefined)?.[index]||request.title||'');
         return /(?:^|[\s_-])cover(?:$|[\s_\d-])/i.test(title);
     }
