@@ -217,12 +217,12 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         return manager.jobs()
 
     @app.get('/v1/music/imports', dependencies=secured)
-    def imported_music():
-        return manager.imported_music()
+    def imported_music(workspace: str | None = None, metadata_only: bool = False):
+        return manager.imported_music(workspace=workspace, metadata_only=metadata_only)
 
     @app.get('/v1/music/library', dependencies=secured)
-    def music_library():
-        return manager.music_library()
+    def music_library(workspace: str | None = None):
+        return manager.music_library(workspace=workspace)
 
     from .music_imports import register_music_imports
     register_music_imports(app, manager, secured)
@@ -347,7 +347,11 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         return manager.annotate_music(job_id, index, annotation.rating, annotation.favorite)
 
     @app.get('/v1/music/workspaces', dependencies=secured)
-    def music_workspaces(details: bool = False):
+    def music_workspaces(details: bool = False, summary: bool = False):
+        if summary:
+            from .music_workspace_dates import workspace_summary
+            with connect(manager.db_path) as db:
+                return workspace_summary(db)
         return manager.music_workspaces(details=details)
 
     @app.post('/v1/music/workspaces', dependencies=secured, status_code=201)

@@ -94,6 +94,12 @@ class Manager:
         self.db_path = self.home / 'jobs.sqlite3'
         with connect(self.db_path) as db:
             db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, service TEXT, status TEXT, created REAL, updated REAL, request TEXT, result TEXT, error TEXT)')
+            db.execute("""CREATE INDEX IF NOT EXISTS jobs_aligned_source ON jobs
+                (json_extract(request,'$.source_job_id'),json_extract(request,'$.source_audio_index'))
+                WHERE service='lyrics' AND status='succeeded' AND COALESCE(json_extract(request,'$.source_audio_stale'),0)=0
+                AND json_type(result,'$.karaoke')='object'""")
+            db.execute("""CREATE INDEX IF NOT EXISTS jobs_recent_native ON jobs(created DESC)
+                WHERE COALESCE(json_extract(request,'$.import_source'),'')=''""")
             db.execute('CREATE TABLE IF NOT EXISTS music_trash (job_id TEXT PRIMARY KEY, directory TEXT NOT NULL, trashed_at REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS music_song_trash (job_id TEXT, song_index INTEGER, directory TEXT NOT NULL, trashed_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_metadata (job_id TEXT, song_index INTEGER, title TEXT, group_name TEXT, PRIMARY KEY(job_id,song_index))')
@@ -131,7 +137,7 @@ class Manager:
             db.execute("INSERT OR IGNORE INTO music_workspaces (name, created) SELECT DISTINCT group_name, ? FROM music_metadata WHERE group_name != ''", (time.time(),))
             db.execute("UPDATE jobs SET status='failed', error='程序退出，任务已中断；请重新提交' WHERE status IN ('queued','running')")
             from .music_languages import seed_languages
-            seed_languages(db)
+            seed_languages(db, missing_only=True)
             sync_workspace_updates(db)
 
     def save(self, config):
@@ -318,21 +324,37 @@ class Manager:
     def jobs(self):
         with connect(self.db_path) as db:
             rows = db.execute("SELECT * FROM jobs WHERE id NOT IN (SELECT job_id FROM music_trash) AND COALESCE(json_extract(request, '$.import_source'), '') = '' ORDER BY created DESC LIMIT 200").fetchall()
-        return [self.job_dict(row) for row in rows]
+            return [self.job_dict(row, db=db) for row in rows]
 
-    def music_library(self):
+    def music_library(self, workspace=None):
+        sql = """SELECT j.* FROM jobs j WHERE j.service='music'
+            AND COALESCE(json_extract(j.request,'$.import_source'),'')=''
+            AND COALESCE(json_extract(j.request,'$.operation'),'') NOT IN ('analyze','transcribe')
+            AND j.id NOT IN (SELECT job_id FROM music_trash)"""
+        params = ()
+        if workspace is not None:
+            sql += """ AND (COALESCE(NULLIF(json_extract(j.request,'$.source_group'),''),json_extract(j.request,'$.workspace'),'')=?
+                OR EXISTS (SELECT 1 FROM music_metadata m WHERE m.job_id=j.id AND m.group_name=?))"""
+            params = (workspace, workspace)
         with connect(self.db_path) as db:
-            rows=db.execute("""SELECT * FROM jobs WHERE service='music'
-                AND COALESCE(json_extract(request,'$.import_source'),'')=''
-                AND COALESCE(json_extract(request,'$.operation'),'') NOT IN ('analyze','transcribe')
-                AND id NOT IN (SELECT job_id FROM music_trash) ORDER BY created DESC,id""").fetchall()
-        return [self.job_dict(row) for row in rows]
+            jobs = [self.job_dict(row, db=db) for row in db.execute(sql + ' ORDER BY j.created DESC,j.id', params)]
+        if workspace is None:
+            return jobs
+        selected = []
+        for job in jobs:
+            request = job['request']
+            default_group = request.get('source_group') or request.get('workspace') or ''
+            count = len((job['result'] or {}).get('files', [])) or request.get('count') or 1
+            if any(i not in job['deleted_indices'] and job['song_metadata'].get(str(i), {}).get('group', default_group) == workspace
+                   for i in range(count)):
+                selected.append(job)
+        return selected
 
-    def imported_music(self):
+    def imported_music(self, workspace=None, metadata_only=False):
         # Load the library separately from the frequently polled generation queue.
         # Join annotations in bulk; thousands of imports must not open a DB per song.
         with connect(self.db_path) as db:
-            rows = db.execute("""SELECT j.*, m.title AS saved_title, m.group_name, m.notes,
+            sql = """SELECT j.*, m.title AS saved_title, m.group_name, m.notes,
                 a.rating, a.favorite, p.played_at, l.language AS saved_language FROM jobs j
                 LEFT JOIN music_metadata m ON m.job_id=j.id AND m.song_index=0
                 LEFT JOIN music_annotations a ON a.job_id=j.id AND a.song_index=0
@@ -340,8 +362,12 @@ class Manager:
                 LEFT JOIN music_song_languages l ON l.job_id=j.id AND l.song_index=0
                 WHERE j.service='music' AND COALESCE(json_extract(j.request, '$.import_source'), '') != ''
                 AND j.id NOT IN (SELECT job_id FROM music_trash)
-                AND j.id NOT IN (SELECT job_id FROM music_song_trash WHERE song_index=0)
-                ORDER BY j.created DESC, j.id""").fetchall()
+                AND j.id NOT IN (SELECT job_id FROM music_song_trash WHERE song_index=0)"""
+            params = ()
+            if workspace is not None:
+                sql += " AND COALESCE(m.group_name,json_extract(j.request,'$.source_group'),'')=?"
+                params = (workspace,)
+            rows = db.execute(sql + ' ORDER BY j.created DESC, j.id', params).fetchall()
             aligned_imports = {row['job_id'] for row in db.execute(
                 ALIGNED_TRACKS_SQL.format(source_filter="json_extract(request, '$.source_audio_index')=0"))}
         songs = []
@@ -357,7 +383,7 @@ class Manager:
             obj['lyrics_indices'] = [0] if obj['id'] in aligned_imports else []
             from .music_languages import infer_language
             obj['song_languages'] = {'0':row['saved_language'] or infer_language(obj['request'].get('lyrics'),obj['request'].get('instrumental',False))}
-            duration = fill_import_duration(obj, self.audio_durations, self.config.music.ffmpeg)
+            duration = None if metadata_only else fill_import_duration(obj, self.audio_durations, self.config.music.ffmpeg)
             if duration is not None:
                 recovered.append((obj['id'], duration))
             songs.append(obj)
@@ -372,7 +398,7 @@ class Manager:
                     db.execute("UPDATE jobs SET result=json_set(result, '$.files[0].duration', ?), request=json_set(request, '$.source_duration', ?) WHERE id=?",
                                (duration, duration, job_id))
 
-    def job_dict(self, row):
+    def job_dict(self, row, db=None):
         obj = dict(row)
         obj['request'] = json.loads(obj['request'])
         obj['result'] = json.loads(obj['result']) if obj['result'] else None
@@ -381,7 +407,7 @@ class Manager:
         if duration is not None:
             self.save_import_durations([(obj['id'], duration)])
         if obj['service'] == 'music':
-            with connect(self.db_path) as db:
+            with (connect(self.db_path) if db is None else contextlib.nullcontext(db)) as db:
                 metadata = db.execute('SELECT song_index,title,group_name,notes FROM music_metadata WHERE job_id=?', (obj['id'],)).fetchall()
                 obj['deleted_indices'] = [r['song_index'] for r in db.execute('SELECT song_index FROM music_song_trash WHERE job_id=? ORDER BY song_index', (obj['id'],))]
                 obj['played_indices'] = [r['song_index'] for r in db.execute('SELECT song_index FROM music_playbacks WHERE job_id=?', (obj['id'],))]

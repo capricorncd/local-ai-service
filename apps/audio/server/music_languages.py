@@ -51,8 +51,20 @@ def infer_language(lyrics, instrumental=False):
     return language if language != 'other' else 'und'
 
 
-def seed_languages(db, job_id=None):
-    rows = db.execute("SELECT id,request,result FROM jobs WHERE service='music' AND status='succeeded'" + (' AND id=?' if job_id else ''), (job_id,) if job_id else ()).fetchall()
+def seed_languages(db, job_id=None, *, missing_only=False):
+    query = "SELECT j.id,j.request,j.result FROM jobs j WHERE j.service='music' AND j.status='succeeded'"
+    if missing_only:
+        # On startup only inspect songs with an active track that has never been classified.
+        query += """ AND j.id NOT IN (SELECT job_id FROM music_trash)
+            AND COALESCE(json_extract(j.request,'$.operation'),'') NOT IN ('analyze','transcribe')
+            AND EXISTS (SELECT 1 FROM json_each(CASE
+                WHEN json_array_length(j.result,'$.files')>0 THEN json_extract(j.result,'$.files')
+                WHEN COALESCE(json_extract(j.request,'$.import_source'),'')!='' THEN '[null]' ELSE '[]' END) f
+                WHERE NOT EXISTS (SELECT 1 FROM music_song_languages l WHERE l.job_id=j.id AND l.song_index=f.key)
+                AND NOT EXISTS (SELECT 1 FROM music_song_trash t WHERE t.job_id=j.id AND t.song_index=f.key))"""
+    rows = db.execute(query + (' AND j.id=?' if job_id else ''), (job_id,) if job_id else ()).fetchall()
+    if not rows:
+        return {'updated':0,'languages':{}}
     existing = {(r['job_id'], r['song_index']): dict(r) for r in db.execute('SELECT job_id,song_index,language,source FROM music_song_languages')}
     deleted = {(r['job_id'], r['song_index']) for r in db.execute('SELECT job_id,song_index FROM music_song_trash')}
     trashed = {r['job_id'] for r in db.execute('SELECT job_id FROM music_trash')}
@@ -75,7 +87,7 @@ def seed_languages(db, job_id=None):
             if parent: lyrics = recording_lyrics(json.loads(parent['request']), request.get('source_audio_index', 0))
         for index in range(len(files) or (1 if request.get('import_source') else 0)):
             key = (row['id'],index)
-            if key in deleted or existing.get(key,{}).get('source') == 'manual': continue
+            if key in deleted or existing.get(key,{}).get('source') == 'manual' or (missing_only and key in existing): continue
             file = files[index] if index < len(files) else {}
             instrumental = file.get('tag') == 'instrumental' or (not file.get('tag') and request.get('operation') == 'separate' and index == 1)
             language = 'zxx' if instrumental else infer_language(recording_lyrics(request, index) or lyrics or recognized.get(key,''),request.get('instrumental',False))

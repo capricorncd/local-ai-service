@@ -20,7 +20,7 @@ import {RevealFileButton} from './RevealFileButton';
 import {PlaybackMark, PlaybackHistoryContext} from './PlaybackMark';
 import {isCoverSong} from './songOrigin';
 import {t, locale, useLanguage, LanguageSettings, serviceMessage} from './i18n';
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Scissors, Copy, Star, Heart, Folder, Plus, RefreshCw, Info, Search, ChevronRight, Download, ListMusic, Play, Loader2, Mic2, Shuffle, Pencil, FilePenLine, Split, Trash2, Square, X, Send, Disc3 } from 'lucide-react';
 export type SongJob = {
     song_languages?:Record<string,string>;
@@ -58,6 +58,7 @@ export type SongJob = {
     } | null;
 };
 export type SongDeleteMode = 'record' | 'directory';
+type WorkspaceSummary = {name:string;count:number;updated:number|null};
 type AlbumSong = {job_id:string;song_index:number;title:string;position:number;is_lead:boolean};
 function songWorkspace(job:SongJob,index:number){
     return job.song_metadata?.[String(index)]?.group??String(job.request.source_group||job.request.workspace||'');
@@ -99,14 +100,36 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const [archivedJobs,setArchivedJobs]=useState<SongJob[]>([]);
     const playedSources=useContext(PlaybackHistoryContext);
     const [importError,setImportError]=useState('');
-    const [loadingImports,setLoadingImports]=useState(false);
+    const [search,setSearch]=useState('');
+    const [listRevision,reloadLists]=useState(0);
+    const [loadedScope,setLoadedScope]=useState<string|null>(null);
+    const displayedScope=useRef<string|null>(null);
+    const scope=workspace!==null?'?workspace='+encodeURIComponent(workspace):search.trim()?'':null;
     useEffect(()=>{
-        if(!online)return;
-        let cancelled=false;setLoadingImports(true);
-        api('/v1/music/imports').then(songs=>{if(!cancelled){setImports(songs);setImportError('');}}).catch(e=>{if(!cancelled)setImportError(String(e));}).finally(()=>{if(!cancelled)setLoadingImports(false);});
-        return()=>{cancelled=true;};
-    },[online]);
-    const jobs=[...nativeJobs,...archivedJobs.filter(song=>!nativeJobs.some(job=>job.id===song.id)),...imports.filter(song=>!nativeJobs.some(job=>job.id===song.id))];
+        if(displayedScope.current!==scope){
+            displayedScope.current=scope;setLoadedScope(null);setImports([]);setArchivedJobs([]);
+        }
+        if(!online||scope===null)return;
+        const controller=new AbortController(),options={signal:controller.signal};
+        setImportError('');
+        const load=async(path:string,apply:(jobs:SongJob[])=>void)=>{
+            try{
+                const rows=await api(path,options);
+                if(!controller.signal.aborted)apply(rows);
+            }catch(e){if(!controller.signal.aborted)setImportError(String(e));}
+        };
+        void Promise.all([
+            load('/v1/music/imports'+scope+(scope?'&':'?')+'metadata_only=true',setImports),
+            load('/v1/music/library'+scope,setArchivedJobs)
+        ]).then(()=>{if(!controller.signal.aborted)setLoadedScope(scope);});
+        return ()=>controller.abort();
+    },[online,scope,listRevision]);
+    const songsLoading=scope!==null&&(!online||loadedScope!==scope);
+    const jobs=useMemo(()=>{
+        const latest=new Map<string,SongJob>();
+        for(const job of [...imports,...archivedJobs,...nativeJobs])latest.set(job.id,job);
+        return [...latest.values()];
+    },[imports,archivedJobs,nativeJobs]);
     useEffect(()=>{
         const latest=new Map(nativeJobs.map(job=>[job.id,job]));
         const aligned=new Map<string,Set<number>>();
@@ -155,7 +178,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         setArchivedJobs(current=>current.map(item=>item.id===job.id?{...item,deleted_indices:[...new Set([...(item.deleted_indices||[]),index])]}:item));
         setImports(current=>current.filter(song=>song.id!==job.id));
     }
-    const [workspaceNames,setWorkspaceNames]=useState<string[]>([]);
+    const [workspaceCatalog,setWorkspaceCatalog]=useState<WorkspaceSummary[]|null>(null);
     const [collectionKind,setCollectionKind]=useState<'workspace'|'album'>('workspace');
     const collectionId=useId();
     function switchCollection(kind:'workspace'|'album'){setCollectionKind(kind);openWorkspace(null);setSearch('');}
@@ -166,12 +189,11 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const [collectionOrder,setCollectionOrder]=useState('rating-high');
     const markOf=(name:string)=>collectionMarks[`${collectionKind}:${name}`]||{rating:0,favorite:false};
     async function loadCollections(){
-        const [albums,marks,historyJobs]=await Promise.all([api('/v1/music/albums'),api('/v1/music/collections/annotations'),api('/v1/music/library')]);
+        const [albums,marks]=await Promise.all([api('/v1/music/albums'),api('/v1/music/collections/annotations')]);
         setAlbumCatalog(Array.isArray(albums)?albums:[]);
-        setArchivedJobs(Array.isArray(historyJobs)?historyJobs:[]);
         setCollectionMarks(Object.fromEntries((marks.annotations||[]).map((m:CollectionMark&{kind:string;name:string})=>[`${m.kind}:${m.name}`,{rating:m.rating,favorite:m.favorite}])));
     }
-    useEffect(()=>{if(online)void loadCollections().catch(e=>setWorkspaceError(String(e)));},[online]);
+    useEffect(()=>{if(online)void loadCollections().catch(e=>setWorkspaceError(String(e)));},[online,listRevision]);
     async function markCollection(name:string,value:Partial<CollectionMark>){
         if(collectionBusy||disabled)return;setCollectionBusy(true);setError('');
         try{const result=await api(`/v1/music/collections/${collectionKind}/annotation`,{method:'PATCH',body:JSON.stringify({name,...value})});setCollectionMarks(old=>({...old,[`${collectionKind}:${name}`]:result}));}
@@ -179,14 +201,13 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     }
     const [albumSongs,setAlbumSongs]=useState<AlbumSong[]>([]);
     const [albumLoading,setAlbumLoading]=useState(true);
-    const [search,setSearch]=useState('');
     const [songSearch,setSongSearch]=useState('');
     const translationSequence=useRef(0);
     const notesSequence=useRef(0);
     const [selectedSong,setSelectedSong]=useState<{jobId:string;index:number;translationRequest?:TranslationRequest;notesRequest?:number}|null>(null);
     const selectedJob=selectedSong ? jobs.find(job=>job.id===selectedSong.jobId && !job.deleted_indices?.includes(selectedSong.index)) : undefined;
     const songTitle=(job:SongJob,index:number)=>job.song_metadata?.[String(index)]?.title||job.result?.files[index]?.title||(job.request.song_titles as string[]|undefined)?.[index]||String(job.request.title||t('歌曲 {0}_{1}',job.id.slice(0,8),index+1));
-    const matchesSearch=(job:SongJob,index:number)=>`${songTitle(job,index)} ${recordingLyrics(job.request,index)} ${String(job.request.style||'')}`.toLocaleLowerCase().includes(songSearch.trim().toLocaleLowerCase());
+    const matchesSearch=(job:SongJob,index:number)=>!songSearch.trim()||`${songTitle(job,index)} ${recordingLyrics(job.request,index)} ${String(job.request.style||'')}`.toLocaleLowerCase().includes(songSearch.trim().toLocaleLowerCase());
     const [creating,setCreating]=useState(false);
     const [newName,setNewName]=useState('');
     const workspaceNameRef=useRef<HTMLInputElement>(null);
@@ -195,13 +216,23 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const [workspaceError,setWorkspaceError]=useState('');
     const [refreshingWorkspaces,setRefreshingWorkspaces]=useState(false);
     const [detailsWorkspace,setDetailsWorkspace]=useState<string|null>(null);
-    useEffect(()=>{if(!online){setWorkspaceError('');return;}let cancelled=false;api('/v1/music/workspaces').then(names=>{if(!cancelled){setWorkspaceNames(names);setWorkspaceError('');}}).catch(e=>{if(!cancelled)setWorkspaceError(String(e));});return()=>{cancelled=true;};},[online]);
+    const recentMusic=useMemo(()=>JSON.stringify(nativeJobs.filter(j=>j.service==='music').map(j=>[
+        j.id,j.status,j.result?.files.length,j.deleted_indices,Object.values(j.song_metadata||{}).map(m=>m.group)
+    ])),[nativeJobs]);
+    useEffect(()=>{
+        if(!online)return;
+        const controller=new AbortController();
+        api('/v1/music/workspaces?summary=true',{signal:controller.signal}).then(rows=>{
+            if(!controller.signal.aborted){setWorkspaceCatalog(rows);setWorkspaceError('');}
+        }).catch(e=>{if(!controller.signal.aborted)setWorkspaceError(String(e));});
+        return ()=>controller.abort();
+    },[online,listRevision,workspace,recentMusic]);
     useEffect(()=>{
         if(!online||!workspace){setAlbumSongs([]);setAlbumLoading(false);return;}
         let cancelled=false;setAlbumLoading(true);
         api(`/v1/music/workspaces/${encodeURIComponent(workspace)}/songs`).then(songs=>{if(!cancelled){setAlbumSongs(songs);setWorkspaceError('');}}).catch(e=>{if(!cancelled)setWorkspaceError(String(e));}).finally(()=>{if(!cancelled)setAlbumLoading(false);});
         return()=>{cancelled=true;};
-    },[workspace,online]);
+    },[workspace,online,listRevision]);
     const [tagFilter,setTagFilter]=useState('*');
     const [ratingFilter,setRatingFilter]=useState('*');
     const [favoritesOnly,setFavoritesOnly]=useState(false);
@@ -248,7 +279,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         setSaving(true);setCreateError('');
         try{
             const result=await api('/v1/music/workspaces',{method:'POST',body:JSON.stringify({name:newName.trim()})});
-            setWorkspaceNames(names=>[...new Set([...names,result.name])]);
+            reloadLists(n=>n+1);
             openWorkspace(result.name);
         }catch(error){setCreateError(String(error));}
         finally{setSaving(false);}
@@ -258,19 +289,16 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         setRefreshingWorkspaces(true);
         setWorkspaceError('');setImportError('');
         try{
-            const [names,songs,,album]=await Promise.all([api('/v1/music/workspaces'),api('/v1/music/imports'),refreshJobs(),workspace?api(`/v1/music/workspaces/${encodeURIComponent(workspace)}/songs`):Promise.resolve([])]);
-            setWorkspaceNames(names);setImports(songs);
-            setAlbumSongs(album);
-            await loadCollections();
+            reloadLists(n=>n+1);
+            await refreshJobs();
         }catch(error){setWorkspaceError(String(error));}
         finally{setRefreshingWorkspaces(false);}
     }
     async function renameWorkspace(oldName:string,newName:string){
         const result=await api('/v1/music/workspaces/rename',{method:'POST',body:JSON.stringify({old_name:oldName,new_name:newName})});
-        setWorkspaceNames(names=>names.map(name=>name===oldName?result.name:name));
         if(workspace===oldName)setWorkspace(result.name);
-        await Promise.all([refreshJobs(),api('/v1/music/imports').then(setImports)]);
-        await loadCollections();
+        reloadLists(n=>n+1);
+        await refreshJobs();
     }
     async function toggleAlbumSong(jobId:string,index:number,include:boolean){
         if(!workspace||saving||disabled)return;
@@ -309,17 +337,17 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
             setDeleting('');
         }
     }
-    const groups = [...new Set([...workspaceNames, ...jobs.flatMap(j => [...Object.values(j.song_metadata || {}).map(m => m.group), String(j.request.source_group || '')]).filter(Boolean)])].sort();
+    const groups = [...new Set([...(workspaceCatalog??[]).map(w=>w.name).filter(Boolean), ...jobs.flatMap(j => [...Object.values(j.song_metadata || {}).map(m => m.group), String(j.request.source_group || '')]).filter(Boolean)])].sort();
     const music = jobs.filter(j => j.service === 'music' && !['transcribe','analyze'].includes(String(j.request.operation)) && (!j.result?.files.length || j.result.files.some((_,index)=>!j.deleted_indices?.includes(index)))).sort((a,b)=>(dateOrder==='oldest'?a.created-b.created:b.created-a.created)||a.id.localeCompare(b.id));
     const labels: Record<string, string> = { queued: t("排队中"), running: t("生成中"), succeeded: t("已生成"), failed: t("生成失败"), cancelled: t("已取消") };
     const albumKeys=new Set(albumSongs.map(song=>`${song.job_id}:${song.song_index}`));
     const inScope=(job:SongJob,index:number)=>collectionKind==='workspace'||(!albumLoading&&albumKeys.has(`${job.id}:${index}`));
-    const entries=music.flatMap(job=>Array.from({length:job.result?.files.length||Number(job.request.count)||1},(_,index)=>({job,index}))).filter(({job,index})=>!job.deleted_indices?.includes(index))
+    const entries=music.flatMap(job=>Array.from({length:job.result?.files.length||Number(job.request.count)||1},(_,index)=>({job,index}))).filter(({job,index})=>!job.deleted_indices?.includes(index)&&(workspace===null||songWorkspace(job,index)===workspace))
         .sort((a,b)=>compareMusicItems({title:songTitle(a.job,a.index),created:a.job.created,rating:a.job.song_annotations?.[String(a.index)]?.rating},{title:songTitle(b.job,b.index),created:b.job.created,rating:b.job.song_annotations?.[String(b.index)]?.rating},dateOrder));
     const tracks=entries.map(({job,index})=>({
         file:job.result?.files[index],created:job.created,inScope:inScope(job,index),
         hasScore:!!job.result?.scores?.some(score=>score.audio_index===index),title:songTitle(job,index),
-        lyrics:recordingLyrics(job.request,index),
+        lyrics:workspace===null&&search.trim()?recordingLyrics(job.request,index):'',
         matchesSearch:matchesSearch(job,index)&&(languageFilter==='*'||languageOf(job,index)===languageFilter),
         annotation:job.song_annotations?.[String(index)],
         group:songWorkspace(job,index),
@@ -327,11 +355,14 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     }));
     const workspaceQuery=search.trim().toLocaleLowerCase();
     const matchesWorkspaceName=(name:string)=>(name||t('未分组')).toLocaleLowerCase().includes(workspaceQuery);
-    const matchingGroups=new Set(tracks.filter(track=>track.title.toLocaleLowerCase().includes(workspaceQuery)||track.lyrics.toLocaleLowerCase().includes(workspaceQuery)).map(track=>track.group));
+    const matchingGroups=new Set(workspaceQuery?tracks.filter(track=>track.title.toLocaleLowerCase().includes(workspaceQuery)||track.lyrics.toLocaleLowerCase().includes(workspaceQuery)).map(track=>track.group):[]);
     const visibleCount=tracks.filter(track=>track.inScope&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).length;
+    const unfiltered=!songSearch.trim()&&!audioOnly&&!scoresOnly&&!favoritesOnly&&tagFilter==='*'&&ratingFilter==='*'&&languageFilter==='*';
+    const catalogCount=collectionKind==='workspace'?workspaceCatalog?.find(w=>w.name===workspace)?.count:albumCatalog.find(a=>a.name===workspace)?.count;
+    const displayedCount=songsLoading||(collectionKind==='album'&&albumLoading)?(unfiltered?catalogCount:undefined):visibleCount;
     const playbackQueue=tracks.filter(track=>track.inScope&&track.file&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).map(track=>({url:track.file!.url,name:track.title,songDefault:true}));
     function openWorkspace(name:string|null,fromList=false){setAlbumLoading(!!name);setAlbumSongs([]);setSelectedSong(null);setWorkspace(name);setSongSearch(fromList?search:'');setError('');setTagFilter('*');setRatingFilter('*');setFavoritesOnly(false);setScoresOnly(false);setAudioOnly(false);setLanguageFilter('*');setCreating(false);}
-    const collectionEntries=(collectionKind==='album'?albumCatalog:['',...groups].map(name=>({name,title:name||'未分组',created:undefined,count:tracks.filter(track=>track.group===name).length,updated:tracks.some(track=>track.group===name)?Math.max(...tracks.filter(track=>track.group===name).map(track=>track.created)):null})))
+    const collectionEntries=(collectionKind==='album'?albumCatalog:(workspaceCatalog??[]).map(w=>({...w,title:w.name||t('未分组'),created:undefined})))
         .filter(item=>(!collectionFavoritesOnly||markOf(item.name).favorite)&&(matchesWorkspaceName(item.name)||item.title.toLocaleLowerCase().includes(workspaceQuery)||matchingGroups.has(item.name)))
         .sort((a,b)=>compareMusicItems({...a,...markOf(a.name),created:collectionKind==='workspace'?a.updated??0:a.created},{...b,...markOf(b.name),created:collectionKind==='workspace'?b.updated??0:b.created},collectionOrder));
     const currentCollectionTitle=collectionKind==='album'?(albumCatalog.find(item=>item.name===workspace)?.title||workspace||'未分组'):(workspace||'未分组');
@@ -343,7 +374,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
       e.preventDefault();
       const next=e.key==='Home'?'workspace':e.key==='End'?'album':collectionKind==='workspace'?'album':'workspace';
       switchCollection(next);e.currentTarget.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus();
-    }}><button type="button" role="tab" data-kind="workspace" id={collectionId+'-workspace'} aria-controls={collectionId+'-list'} aria-selected={collectionKind==='workspace'} tabIndex={collectionKind==='workspace'?0:-1} onClick={()=>switchCollection('workspace')}>Workspaces</button><button type="button" role="tab" data-kind="album" id={collectionId+'-album'} aria-controls={collectionId+'-list'} aria-selected={collectionKind==='album'} tabIndex={collectionKind==='album'?0:-1} onClick={()=>switchCollection('album')}>{t('专辑')}</button></div>:<button type="button" className="workspace-back" onClick={()=>openWorkspace(null)}>{collectionKind==='album'?t('专辑'):'Workspaces'}</button>}{workspace!==null&&<div className="workspace-current-line">{collectionKind==='album'?<strong className="workspace-title">{currentCollectionTitle}</strong>:workspace?<EditableTitle className="workspace-title" title={workspace} save={value=>renameWorkspace(workspace,value)} onError={setWorkspaceError} disabled={disabled} maxLength={60} label={t('工作区名称')} labels={{edit:t('编辑工作区名称'),save:t('保存'),cancel:t('取消')}}/>:<strong>未分组</strong>}<span className="muted workspace-song-count">{t('{0} 首 / 音轨',visibleCount)}</span></div>}</div><div className="workspace-header-actions">{workspace===null&&<span className="muted">{collectionKind==='album'?`专辑数量：${albumCatalog.length}`:t('工作区数量：{0}',groups.length+1)}</span>}{workspace===null&&collectionKind==='workspace'&&<button type="button" className="icon-button workspace-create-button" title={t('创建工作区')} aria-label={t('创建工作区')} disabled={disabled} onClick={()=>{setCreating(true);setNewName('');setCreateError('');}}><Plus size={18}/></button>}<SongMoreMenu triggerLabel="工作区更多操作">
+    }}><button type="button" role="tab" data-kind="workspace" id={collectionId+'-workspace'} aria-controls={collectionId+'-list'} aria-selected={collectionKind==='workspace'} tabIndex={collectionKind==='workspace'?0:-1} onClick={()=>switchCollection('workspace')}>Workspaces</button><button type="button" role="tab" data-kind="album" id={collectionId+'-album'} aria-controls={collectionId+'-list'} aria-selected={collectionKind==='album'} tabIndex={collectionKind==='album'?0:-1} onClick={()=>switchCollection('album')}>{t('专辑')}</button></div>:<button type="button" className="workspace-back" onClick={()=>openWorkspace(null)}>{collectionKind==='album'?t('专辑'):'Workspaces'}</button>}{workspace!==null&&<div className="workspace-current-line">{collectionKind==='album'?<strong className="workspace-title">{currentCollectionTitle}</strong>:workspace?<EditableTitle className="workspace-title" title={workspace} save={value=>renameWorkspace(workspace,value)} onError={setWorkspaceError} disabled={disabled} maxLength={60} label={t('工作区名称')} labels={{edit:t('编辑工作区名称'),save:t('保存'),cancel:t('取消')}}/>:<strong>未分组</strong>}<span className="muted workspace-song-count">{displayedCount===undefined?'…':t('{0} 首 / 音轨',displayedCount)}</span></div>}</div><div className="workspace-header-actions">{workspace===null&&<span className="muted">{collectionKind==='album'?`专辑数量：${albumCatalog.length}`:t('工作区数量：{0}',workspaceCatalog?.length??'…')}</span>}{workspace===null&&collectionKind==='workspace'&&<button type="button" className="icon-button workspace-create-button" title={t('创建工作区')} aria-label={t('创建工作区')} disabled={disabled} onClick={()=>{setCreating(true);setNewName('');setCreateError('');}}><Plus size={18}/></button>}<SongMoreMenu triggerLabel="工作区更多操作">
   <button type="button" role="menuitem" disabled={!online||refreshingWorkspaces} onClick={()=>{void refreshWorkspaces();}}><RefreshCw size={16} className={refreshingWorkspaces?'spin':undefined}/>刷新</button>
   <button type="button" role="menuitem" disabled={!online||backfillingLanguages} onClick={()=>void backfillLanguages()}><RefreshCw size={16}/>按歌词更新所有歌曲语言</button>
   {workspace!==null&&<button type="button" role="menuitem" disabled={!online||!workspace} onClick={()=>setDetailsWorkspace(workspace)}><Info size={16}/>{t('专辑详情')}</button>}
@@ -352,7 +383,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     {workspace!==null&&<CollectionMarks kind={collectionKind} name={currentCollectionTitle} value={markOf(workspace)} busy={collectionBusy||disabled} save={value=>void markCollection(workspace,value)}/>}
     {workspace===null&&<div className="collection-list-tools"><button type="button" className="button light" aria-pressed={collectionFavoritesOnly} onClick={()=>setCollectionFavoritesOnly(value=>!value)}><Heart size={15}/>仅看收藏</button><Select aria-label="工作区或专辑排序" value={collectionOrder} onChange={e=>setCollectionOrder(e.target.value)}>{(collectionKind==='workspace'?workspaceSortOptions:musicSortOptions).map(([value,label])=><option key={value} value={value}>{label}</option>)}</Select></div>}
     </div><div className="music-song-filters">{workspace===null?<div className="search workspace-search"><Search size={16}/><input aria-label={t('搜索工作区')} placeholder={t('搜索工作区、歌名或歌词')} value={search} onChange={e=>setSearch(e.target.value)}/>{search&&<button type="button" className="workspace-search-clear" title={t('清除搜索')} aria-label={t('清除搜索')} onClick={()=>setSearch('')}><X size={14}/></button>}</div>:<SongFilters scope={collectionKind} setScope={kind=>{setCollectionKind(kind);setSelectedSong(null);}} albumDisabled={!workspace} query={songSearch} setQuery={setSongSearch} tag={tagFilter} setTag={setTagFilter} rating={ratingFilter} setRating={setRatingFilter} favorites={favoritesOnly} setFavorites={setFavoritesOnly} scores={scoresOnly} setScores={setScoresOnly} audio={audioOnly} setAudio={setAudioOnly} language={languageFilter} setLanguage={setLanguageFilter} order={dateOrder} setOrder={setDateOrder}/ >}</div>
-    <div className="music-song-body">{languageNotice&&<p className="muted" role="status">{languageNotice}</p>}{(error||workspaceError||importError)&&<p className="song-error" role="alert">{error||workspaceError||importError}</p>}{loadingImports&&<p className="muted" role="status">{t('正在加载导入歌曲…')}</p>}
+    <div className="music-song-body">{languageNotice&&<p className="muted" role="status">{languageNotice}</p>}{(error||workspaceError||importError)&&<p className="song-error" role="alert">{error||workspaceError||importError}</p>}
     {workspace===null?<>
       <div className="workspace-list" role="tabpanel" id={collectionId+'-list'} aria-labelledby={collectionId+'-'+collectionKind}>
       {collectionEntries.map((item,index)=><div className="workspace-collection-card" key={item.name}>
@@ -361,8 +392,8 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         <strong className="workspace-card-title">{item.title}</strong><ChevronRight size={16} className="workspace-row-chevron"/>
         <div className="workspace-card-meta"><small>{t('{0} 首 / 音轨',item.count)}</small><CollectionMarks kind={collectionKind} name={item.title} value={markOf(item.name)} busy={collectionBusy||disabled} save={value=>void markCollection(item.name,value)}/></div>
       </div>)}
-      {!collectionEntries.length&&<p className="muted">{collectionKind==='album'?'暂无专辑；可在工作区歌曲菜单中添加到专辑。':'暂无符合条件的工作区。'}</p>}
-      </div><p className="muted">{collectionKind==='album'?'专辑中仅显示已添加的歌曲。':'显示全部生成歌曲及导入歌曲。'}</p></>:<>{!visibleCount&&<div className="empty"><Folder size={28}/><p>{t('此工作区暂无符合条件的歌曲')}</p><p>{t('可通过歌曲的“移动至”将作品移入工作区。')}</p></div>}<div className="music-song-list">{entries.map(({job,index}) => {
+      {!collectionEntries.length&&workspaceCatalog!==null&&!songsLoading&&<p className="muted">{collectionKind==='album'?'暂无专辑；可在工作区歌曲菜单中添加到专辑。':'暂无符合条件的工作区。'}</p>}
+      </div><p className="muted">{collectionKind==='album'?'专辑中仅显示已添加的歌曲。':'显示全部生成歌曲及导入歌曲。'}</p></>:<>{!songsLoading&&!visibleCount&&!importError&&<div className="empty"><Folder size={28}/><p>{t('此工作区暂无符合条件的歌曲')}</p><p>{t('可通过歌曲的“移动至”将作品移入工作区。')}</p></div>}<div className="music-song-list">{entries.map(({job,index}) => {
             if(!inScope(job,index)||job.deleted_indices?.includes(index))return null;
             const file = job.result?.files[index];
             if(audioOnly&&!file)return null;

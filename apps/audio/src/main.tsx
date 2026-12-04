@@ -254,7 +254,10 @@ function App() {
         }
         return response.json();
     }
+    const connecting=useRef(false);
     async function connectService() {
+        if(connecting.current)return;
+        connecting.current=true;
         try {
             const c = isTauri() ? await invoke<Connection>('connection') : { base: 'http://127.0.0.1:19876', token: sessionStorage.getItem('local-ai-token') || '' };
             connRef.current = c;
@@ -270,11 +273,11 @@ function App() {
             connRef.current = null;
         setOnline(false);
             setError(String(e));
-        }
+        }finally{connecting.current=false;}
     }
     useEffect(() => { connectService(); if (isTauri())
         invoke<typeof bootstrap>('bootstrap').then(setBootstrap).catch(e => setError(String(e))); }, []);
-    useEffect(() => { let running = false; const timer = setInterval(async () => { if (running)
+    useEffect(() => { let running = false; const timer = setInterval(async () => { if (running||connecting.current)
         return; running = true; try {
         if (!connRef.current) {
             await connectService();
@@ -295,7 +298,7 @@ function App() {
     }
     finally {
         running = false;
-    } }, 2500); return () => clearInterval(timer); }, [config]);
+    } }, online?2500:500); return () => clearInterval(timer); }, [config,online]);
     useEffect(() => { if (online && (page === 'tts' || page === 'vc'))
         api('/v1/voices').then(setVoices).catch(e => notify(String(e))); }, [online, page]);
     useEffect(()=>{const stop=()=>{audioRef.current?.pause();if(audioRef.current){audioRef.current.removeAttribute('src');audioRef.current.load();}setPlayer(null);setPlayingUrl(null);setLoadingAudio(null);};const updated=()=>{stop();void connectService();};window.addEventListener('song-audio-edit-start',stop);window.addEventListener('song-audio-edited',updated);return()=>{window.removeEventListener('song-audio-edit-start',stop);window.removeEventListener('song-audio-edited',updated);};},[]);

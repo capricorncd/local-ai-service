@@ -96,3 +96,30 @@ def test_submitted_songs_update_workspace_using_creation_not_finish_time_direct(
     manager.update(job['id'], 'succeeded', {'files': [{}, {}]})
     assert dates(manager)['New'] == job['created']
     assert manager.music_workspace_details('New')['updated'] == job['created']
+
+
+def test_desktop_workspace_lists_and_counts_direct(tmp_path, monkeypatch):
+    app = create_app(tmp_path, token='test')
+    manager = app.state.manager
+    manager.create_music_workspace('Empty')
+    with connect(manager.db_path) as db:
+        add_song(db, 'batch', 10, count=2)
+        db.execute("INSERT INTO music_metadata(job_id,song_index,title,group_name) VALUES ('batch',1,'Second','B')")
+        add_song(db, 'import', 20, workspace='B', imported=True)
+        db.execute("""UPDATE jobs SET request=json_remove(request,'$.source_duration'),
+                   result='{"files":[{"path":"missing.wav"}]}' WHERE id='import'""")
+        add_song(db, 'ungrouped', 30, workspace='', imported=True)
+        add_song(db, 'trashed', 40, workspace='B', imported=True)
+        db.execute("INSERT INTO music_song_trash VALUES ('trashed',0,'',0)")
+    routes = {r.path: r.endpoint for r in app.routes if 'GET' in getattr(r, 'methods', ())}
+    summary = routes['/v1/music/workspaces'](summary=True)
+    assert {r['name']:r['count'] for r in summary} == {'A':1, 'B':2, 'Empty':0, '':1}
+    def unexpected_probe(*args):
+        raise AssertionError('Listing a workspace must not probe audio files')
+    monkeypatch.setattr(manager.audio_durations, 'read', unexpected_probe)
+    imports = routes['/v1/music/imports']
+    assert [s['id'] for s in imports(workspace='B', metadata_only=True)] == ['import']
+    assert [s['id'] for s in imports(workspace='', metadata_only=True)] == ['ungrouped']
+    library = routes['/v1/music/library']
+    assert [s['id'] for s in library(workspace='B')] == ['batch']
+    assert library(workspace='Empty') == []
