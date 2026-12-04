@@ -5,7 +5,7 @@
 
 [总入口](../../../API.md) · [调用指南](API.md)
 
-共 117 个方法 / 路径组合（含注明的内部接口）。
+共 123 个方法 / 路径组合（含注明的内部接口）。
 路径参数见每项参数表；`index` 为从 0 开始的索引。表中未列出的运行期交叉校验见调用指南。
 默认值中的 `<APP_ROOT>` / `<PROJECT_ROOT>` / `<PYTHON>` 为部署相关路径；默认值为 `—` 的可选字段可能由工厂生成或运行时补齐，不能据此发送 null。
 JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状态以行为说明为准，不能仅凭 HTTP 2xx 判定生成成功。
@@ -44,21 +44,23 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/v1/music/analysis/{analysis_id}` | 返回 `{job,timeline,revision,stale}`，优先最新人工修订；源音频变化后 stale=true。 |
 | GET | `/v1/music/analysis/{analysis_id}/export` | 下载 JSON 或 TXT；可指定历史 revision，默认最新；未生成 409，历史版本不存在 404，过期仍可导出并标注。 |
 | GET | `/v1/music/collections/annotations` | 管理 Bearer；返回 {annotations:[{kind,name,rating,favorite}]}，kind 为 workspace/album；两类标记及歌曲标记互相独立。 |
-| GET | `/v1/music/imports` | 返回所有可见外部导入歌曲的 Job 数组，不受普通 jobs 最新 200 条限制。 |
+| GET | `/v1/music/generation-models` | 列出全局生成模型及历史歌曲记录的有效模型名，返回 {id,name} 数组。 |
+| GET | `/v1/music/imports` | 返回可见外部导入歌曲的 Job 数组。可用 workspace 按当前工作区筛选，空字符串表示未分组。metadata_only=true 使用数据库已有时长，跳过音频文件探测。 |
 | GET | `/v1/music/jobs/{job_id}/reference-audio` | 返回已记录在该任务中的上传参考音频；只允许 uploads 目录内文件，缺失返回 404。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/analysis` | 返回 `{job,timeline,revision,stale}`；未分析时 job/timeline 为 null，revision=0。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit` | 返回 `{duration,sample_rate,channels,revision}`；revision 为源文件状态散列，编辑请求必须回传。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/covers` | 管理 Bearer；返回 {covers,selected_id,album_cover,effective_source}。covers 为版本元数据与读取 URL，album_cover 为专辑 data URL 或 null。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/covers/{cover_id}` | 管理 Bearer；返回 {cover}，cover 为原图 data URL；版本必须属于该歌曲且未隐藏，否则 404。 |
+| GET | `/v1/music/jobs/{job_id}/songs/{index}/generation-model` | 返回 {models,model_id,original_id}。缺少原始模型的歌曲可以补选，分轨默认继承来源歌曲的模型。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations` | 返回 LyricTranslationList，仅可见翻译，语言唯一且大小写无关。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 返回 `{job: Job&#124;null}`，仅取未标记音源过期的最新关联歌词任务。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics/text` | 读取该录音原歌词及 sha256。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions` | 返回该录音的可用音频文件列表 versions（id、name）和当前默认的版本 ID default。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/story` | 返回 `{projects,plans,karaoke_ready,title}`；需要运行剧本服务，项目不可读 409，服务不可达 503。 |
 | GET | `/v1/music/jobs/{job_id}/source` | 返回原曲/翻唱来源快照或 null；含 available，可用时包含播放 url，原曲已回收时保留来源信息。 |
-| GET | `/v1/music/library` | 管理 Bearer；返回完整生成音乐 Job 历史，不受任务列表最近 200 条限制，不含导入、分析、识别及已回收任务。导入仍由 music/imports 获取。 |
+| GET | `/v1/music/library` | 管理 Bearer。返回完整生成音乐 Job 历史，不含导入、分析、识别及已回收任务。导入由 music/imports 获取。可用 workspace 筛选有可见音轨的工作区，空字符串表示未分组，批量任务保留音轨索引。 |
 | GET | `/v1/music/lora-options` | 返回 `{providers,directory,directory_exists,files}`；files 含 id/name/targets/error，目录缺失时为空。 |
-| GET | `/v1/music/workspaces` | 默认返回工作区名称字符串数组，按创建时间/名称排序；?details=true 返回 {name,created,updated} 数组。updated 是当前全部未删除歌曲最大 job.created（Unix 秒），空工作区为 null；启动时补齐，歌曲增删移动后同步，created 保留。 |
+| GET | `/v1/music/workspaces` | 默认返回按创建时间和名称排序的工作区名称数组。details=true 返回 {name,created,updated} 数组。updated 是当前全部未删除歌曲最大 job.created（Unix 秒），空工作区为 null。启动时补齐，歌曲增删移动后同步。summary=true 优先于 details，返回按名称排序的 {name,count,updated} 数组，包含未分组和空工作区。 |
 | GET | `/v1/music/workspaces/{name}/details` | 返回 {name,title,description,genre,cover,created,updated}，cover 是 data URL 或 null；name 与专辑 title 独立。updated 为工作区最新未删除歌曲的创建日期，空工作区为 null；created 是工作区创建时间。 |
 | GET | `/v1/music/workspaces/{name}/songs` | 返回已加入专辑的 `{job_id,song_index,title,position,is_lead}` 数组，按 position 排序，不是工作区全部歌曲。 |
 | GET | `/v1/playback/{ticket}` | 无需 Bearer；凭文件专属 ticket 返回音频并支持 Range，过期/文件失效为 404。不要公开票据。 |
@@ -70,6 +72,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/v1/voices/{voice_id}/audio` | 返回预设 WAV；未知音色 404，参考未准备 503。 |
 | PATCH | `/mobile/api/songs/{job_id}/{index}/annotation` | 独立手机 Bearer；至少提供 rating（严格整数 0..5）或 favorite（严格布尔）之一；原子更新显式字段，返回 {rating,favorite}，与桌面共用数据。 |
 | PATCH | `/v1/music/collections/{kind}/annotation` | 管理 Bearer；JSON {name,rating?,favorite?}，至少提供一个标记字段。严格整数评分 0..5、严格布尔收藏；原子更新显式字段，返回 {rating,favorite}。0 清除评分，false 取消收藏，不批量修改歌曲。 |
+| PATCH | `/v1/music/generation-models/{model_id}` | 传入 {name} 修改模型显示名，返回 {id,name}。已使用该模型的歌曲同步显示新名称。 |
 | PATCH | `/v1/music/workspaces/{name}/details` | 仅更新显式传入的专辑字段，返回 details；至少一个有效字段，显式 null 无效。 |
 | POST | `/internal/music/reference` | 上传参考音频生成音乐，固定 202 Job；保留 source_song 来源快照。 |
 | POST | `/internal/music/regenerate` | 按编辑后的 ABC 再生成，固定 202 Job；来源须为已完成且有效的音乐曲谱。 |
@@ -92,9 +95,11 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/music/analyze` | 202 Job；分析已有 upload_id，完成后查询 analysis 端点。 |
 | POST | `/v1/music/analyze/file` | multipart 文件和分析选项；202 Job，始终异步。 |
 | POST | `/v1/music/generate` | YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 200 `{id,status,...result}`，失败 500 Job。 |
+| POST | `/v1/music/generation-models` | 传入 {name} 新增模型，返回 201 {id,name}。名称重复返回 409。 |
 | POST | `/v1/music/imports` | 批量登记本地音频引用；HTTP 200 `{added,skipped,songs:[{source_key,id,status}],backup}`，status 为 added/existing/deleted。不复制源音频，按 source_key 幂等跳过。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/analysis` | 202 Job；复用未完成任务或未过期成功结果，force=true 可重做成功结果。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit` | 裁剪拼接/淡入淡出/增益，返回 `{saved,duration,backup,job}`。默认保留原件，overwrite=true 不保留备份；409 表示源变化/并发/保存失败。 |
+| POST | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit/loudness` | 使用相同的 AudioEdit 剪辑参数和源文件 revision，只读测量，overwrite 对测量无影响。源文件版本变化返回 409。返回 original 和 edited，分别给出原文件和当前剪辑编码前的 integrated_lufs（整曲综合响度）与 true_peak_dbtp（真峰值）。静音等无法测量时相应字段为 null。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/covers` | 管理 Bearer；JSON {name?,cover_base64,cover_mime}，PNG/JPEG/WebP 最多 5 MB，201 返回 {id,...封面列表}；上传新增版本，不自动选定，保留原图字节和元数据。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations` | 201 LyricTranslation；重复有效语言 409；已隐藏语言可重新创建。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 固定异步返回 202 Job；使用歌曲当前默认播放文件；复用音源相同的 queued/running/succeeded 歌词任务，否则创建。 |
@@ -125,6 +130,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}` | 写入 SongMetadata 的 title/group 及可选 notes，返回更新后的 Job；notes 是不限字数的多行说明／备注，省略或 null 保留原值，空字符串清空；移动工作区会移除原工作区的专辑成员关系。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/annotation` | 写入严格整数 rating=0..5 和布尔 favorite；返回 `{rating,favorite}`。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/covers/selection` | 管理 Bearer；JSON {cover_id}，版本 ID 选定唯一歌曲封面，null 恢复专辑继承；返回封面列表。 |
+| PUT | `/v1/music/jobs/{job_id}/songs/{index}/generation-model` | 传入 {model_id} 设置此音轨的模型，传入 null 恢复原始值，返回更新后的 {models,model_id,original_id}。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/language` | 管理 Bearer；JSON {language}，语言代码手动指定，null 恢复按原歌词识别；返回 {language,source}。人工指定不被后续批量识别覆盖。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}` | 200 更新后的 LyricTranslation；PUT 只更新歌词，语言由 URL 标识。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyrics/text` | 使用 expected_lyrics_sha256 校验当前原文。recording_only=true 支持整篇修改，仅同步当前歌曲的原词和已有对齐时间轴。返回 lyrics、sha256、changed 和 timing_unchanged。原文版本过期返回 409。 |
@@ -483,11 +489,24 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 
 无请求体。
 
+### GET /v1/music/generation-models
+
+列出全局生成模型及历史歌曲记录的有效模型名，返回 {id,name} 数组。
+
+实现：`apps/audio/server/music_generation_models.py` → `list_models`。
+
+无请求体。
+
 ### GET /v1/music/imports
 
-返回所有可见外部导入歌曲的 Job 数组，不受普通 jobs 最新 200 条限制。
+返回可见外部导入歌曲的 Job 数组。可用 workspace 按当前工作区筛选，空字符串表示未分组。metadata_only=true 使用数据库已有时长，跳过音频文件探测。
 
 实现：`apps/audio/server/app.py` → `imported_music`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `workspace` | query | string / null | 否 | — | — |
+| `metadata_only` | query | boolean | 否 | `false` | — |
 
 无请求体。
 
@@ -553,6 +572,19 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 | `job_id` | path | string | 是 | — | — |
 | `index` | path | integer | 是 | — | — |
 | `cover_id` | path | string | 是 | — | — |
+
+无请求体。
+
+### GET /v1/music/jobs/{job_id}/songs/{index}/generation-model
+
+返回 {models,model_id,original_id}。缺少原始模型的歌曲可以补选，分轨默认继承来源歌曲的模型。
+
+实现：`apps/audio/server/music_generation_models.py` → `get_song_model`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
 
 无请求体。
 
@@ -637,9 +669,13 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 
 ### GET /v1/music/library
 
-管理 Bearer；返回完整生成音乐 Job 历史，不受任务列表最近 200 条限制，不含导入、分析、识别及已回收任务。导入仍由 music/imports 获取。
+管理 Bearer。返回完整生成音乐 Job 历史，不含导入、分析、识别及已回收任务。导入由 music/imports 获取。可用 workspace 筛选有可见音轨的工作区，空字符串表示未分组，批量任务保留音轨索引。
 
 实现：`apps/audio/server/app.py` → `music_library`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `workspace` | query | string / null | 否 | — | — |
 
 无请求体。
 
@@ -653,13 +689,14 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 
 ### GET /v1/music/workspaces
 
-默认返回工作区名称字符串数组，按创建时间/名称排序；?details=true 返回 {name,created,updated} 数组。updated 是当前全部未删除歌曲最大 job.created（Unix 秒），空工作区为 null；启动时补齐，歌曲增删移动后同步，created 保留。
+默认返回按创建时间和名称排序的工作区名称数组。details=true 返回 {name,created,updated} 数组。updated 是当前全部未删除歌曲最大 job.created（Unix 秒），空工作区为 null。启动时补齐，歌曲增删移动后同步。summary=true 优先于 details，返回按名称排序的 {name,count,updated} 数组，包含未分组和空工作区。
 
 实现：`apps/audio/server/app.py` → `music_workspaces`。
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `details` | query | boolean | 否 | `false` | — |
+| `summary` | query | boolean | 否 | `false` | — |
 
 无请求体。
 
@@ -786,6 +823,18 @@ HTTP 200 `{services, gpu_policy, current_job, queued}`；services 按服务名�
 | `kind` | path | `"workspace"`、`"album"` | 是 | — | — |
 
 请求体：`application/json`，必填；[CollectionAnnotation](#model-collectionannotation)。
+
+### PATCH /v1/music/generation-models/{model_id}
+
+传入 {name} 修改模型显示名，返回 {id,name}。已使用该模型的歌曲同步显示新名称。
+
+实现：`apps/audio/server/music_generation_models.py` → `rename_model`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `model_id` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[ModelName](#model-modelname)。
 
 ### PATCH /v1/music/workspaces/{name}/details
 
@@ -1060,6 +1109,14 @@ YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 20
 
 请求体：`application/json`，必填；[MusicRequest](#model-musicrequest)。
 
+### POST /v1/music/generation-models
+
+传入 {name} 新增模型，返回 201 {id,name}。名称重复返回 409。
+
+实现：`apps/audio/server/music_generation_models.py` → `add_model`。
+
+请求体：`application/json`，必填；[ModelName](#model-modelname)。
+
 ### POST /v1/music/imports
 
 批量登记本地音频引用；HTTP 200 `{added,skipped,songs:[{source_key,id,status}],backup}`，status 为 added/existing/deleted。不复制源音频，按 source_key 幂等跳过。
@@ -1086,6 +1143,19 @@ YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 20
 裁剪拼接/淡入淡出/增益，返回 `{saved,duration,backup,job}`。默认保留原件，overwrite=true 不保留备份；409 表示源变化/并发/保存失败。
 
 实现：`apps/audio/server/audio_editor.py` → `save`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[AudioEdit](#model-audioedit)。
+
+### POST /v1/music/jobs/{job_id}/songs/{index}/audio-edit/loudness
+
+使用相同的 AudioEdit 剪辑参数和源文件 revision，只读测量，overwrite 对测量无影响。源文件版本变化返回 409。返回 original 和 edited，分别给出原文件和当前剪辑编码前的 integrated_lufs（整曲综合响度）与 true_peak_dbtp（真峰值）。静音等无法测量时相应字段为 null。
+
+实现：`apps/audio/server/audio_editor.py` → `loudness`。
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
@@ -1423,6 +1493,19 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | `index` | path | integer | 是 | — | — |
 
 请求体：`application/json`，必填；[SongCoverSelection](#model-songcoverselection)。
+
+### PUT /v1/music/jobs/{job_id}/songs/{index}/generation-model
+
+传入 {model_id} 设置此音轨的模型，传入 null 恢复原始值，返回更新后的 {models,model_id,original_id}。
+
+实现：`apps/audio/server/music_generation_models.py` → `set_song_model`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[SongModel](#model-songmodel)。
 
 ### PUT /v1/music/jobs/{job_id}/songs/{index}/language
 
@@ -1866,6 +1949,15 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | --- | --- | --- | --- | --- |
 | `url` | string | 是 | — | maxLength=512 |
 
+<a id="model-modelname"></a>
+### ModelName
+
+禁止未声明字段。
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `name` | string | 是 | — | minLength=1；maxLength=300 |
+
 <a id="model-musicannotationrequest"></a>
 ### MusicAnnotationRequest
 
@@ -2202,6 +2294,15 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | `title` | string | 是 | — | minLength=1；maxLength=120 |
 | `group` | string | 否 | `""` | maxLength=60 |
 | `notes` | string / null | 否 | — | — |
+
+<a id="model-songmodel"></a>
+### SongModel
+
+禁止未声明字段。
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `model_id` | integer / null | 是 | — | integer: exclusiveMinimum=0.0 |
 
 <a id="model-timelineedit"></a>
 ### TimelineEdit
