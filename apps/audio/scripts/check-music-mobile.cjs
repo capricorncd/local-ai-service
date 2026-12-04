@@ -300,6 +300,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
         const language=route.request().postDataJSON().language||'ja';desktopJobs[0].song_languages['0']=language;json={language,source:'manual'};
       }else if(url.pathname.endsWith('/lyric-translations'))json={translations:[]};
       else if(url.pathname.endsWith('/playback-versions'))json={default:null,versions:[]};
+      else if(url.pathname.endsWith('/generation-model'))json={models:[],model_id:null,original_id:null};
       else if(url.pathname==='/v1/music/workspaces/Album/songs')json=[{job_id:'cover-1',song_index:0,title:'Cover 1',position:0,is_lead:false}];
       else if(url.pathname==='/v1/music/albums')json=[{name:'Album',title:'Album release',count:1,created:1},{name:'Other',title:'Other release',count:0,created:2}];
       else if(url.pathname==='/v1/music/collections/annotations')json={annotations:[...collectionMarks.values()]};
@@ -317,7 +318,8 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
       else if(url.pathname==='/v1/config')json={...Object.fromEntries(Object.keys(services).map(name=>[name,{}])),vocal_colors:vocalColors};
       else if(url.pathname==='/v1/config/vocal-colors' && route.request().method()==='PUT')json=vocalColors=route.request().postDataJSON();
       else if(url.pathname==='/v1/jobs'||url.pathname==='/v1/music/library')json=desktopJobs;
-      else if(url.pathname==='/v1/music/workspaces')json=['Album','Other'];
+      else if(url.pathname==='/v1/music/workspaces')json=url.searchParams.has('summary')
+        ?['','Album','Other'].map(name=>({name,count:desktopJobs.filter(j=>j.song_metadata['0'].group===name).length,updated:1})):['Album','Other'];
       else if(['/v1/music/imports','/v1/voices'].includes(url.pathname))json=[];
       else if(url.pathname==='/v1/music/lora-options')json={providers:[],directory:'',directory_exists:true,files:[]};
       return route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'*'}});
@@ -502,14 +504,22 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     await covers.getByRole('button',{name:'移除封面 second.png',exact:true}).click();
     await desktopPage.waitForFunction(()=>document.querySelector('.song-cover-version.selected strong')?.textContent==='专辑封面');
     assert.equal(selectedCover,null);
-    const language=desktopPage.getByRole('combobox',{name:'设置歌曲语言'});
+    const languageTag=desktopPage.getByRole('button',{name:/^设置歌曲语言 · /});
+    await languageTag.click();
+    const languageDialog=desktopPage.getByRole('dialog',{name:'设置歌曲语言',exact:true});
+    const language=languageDialog.getByRole('combobox');
+    const saveLanguage=languageDialog.getByRole('button',{name:'保存',exact:true});
     await assertSharedSelects(desktopPage);
     assert.equal(await language.inputValue(),'ja');
     await language.selectOption('en');
-    await desktopPage.waitForFunction(()=>document.querySelector('.song-language-section select').value==='en');
+    assert.equal(desktopJobs[0].song_languages['0'],'ja');
+    await saveLanguage.click();
+    await languageTag.filter({hasText:'英语'}).waitFor();
     assert.equal(desktopJobs[0].song_languages['0'],'en');
-    await desktopPage.getByRole('button',{name:'按歌词重新识别语言',exact:true}).click();
-    await desktopPage.waitForFunction(()=>document.querySelector('.song-language-section select').value==='ja');
+    await languageTag.press('Enter');
+    await language.selectOption({label:'按歌词重新识别语言'});
+    await saveLanguage.click();
+    await languageTag.filter({hasText:'日语'}).waitFor();
     await desktopPage.locator('.music-song').first().getByRole('button',{name:'播放',exact:true}).click();
     const mainPlayer=desktopPage.locator('.audio-player'),mainAudio=mainPlayer.locator('audio'),mainLyrics=mainPlayer.locator('.now-playing-lyrics');
     await mainLyrics.waitFor();

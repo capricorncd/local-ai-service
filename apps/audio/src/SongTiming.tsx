@@ -17,7 +17,7 @@ function formatDuration(seconds:number) {
 export function SongTiming({created,duration,className='',fileTime=false,showCreated=true}:{created:number;duration?:number;className?:string;fileTime?:boolean;showCreated?:boolean}) {
     const date=new Date(created*1000);
     return <div className={'song-timing '+className}>
-        {showCreated&&<span className="song-created-meta"><span className="song-timing-label">{t(fileTime?'文件时间':'生成时间')}</span><time dateTime={Number.isFinite(date.getTime())?date.toISOString():undefined}>{date.toLocaleString(locale())}</time></span>}
         {duration!==undefined && <span className="song-duration-meta" aria-label={t('歌曲时长')}><strong>{formatDuration(duration)}</strong></span>}
+        {showCreated&&<span className="song-created-meta"><span className="song-timing-label">{t(fileTime?'文件时间':'生成时间')}</span><time dateTime={Number.isFinite(date.getTime())?date.toISOString():undefined}>{date.toLocaleString(locale())}</time></span>}
     </div>;
 }

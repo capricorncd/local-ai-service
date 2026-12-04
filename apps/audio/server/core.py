@@ -103,6 +103,8 @@ class Manager:
             db.execute('CREATE TABLE IF NOT EXISTS music_trash (job_id TEXT PRIMARY KEY, directory TEXT NOT NULL, trashed_at REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS music_song_trash (job_id TEXT, song_index INTEGER, directory TEXT NOT NULL, trashed_at REAL NOT NULL, PRIMARY KEY(job_id,song_index))')
             db.execute('CREATE TABLE IF NOT EXISTS music_metadata (job_id TEXT, song_index INTEGER, title TEXT, group_name TEXT, PRIMARY KEY(job_id,song_index))')
+            from .music_generation_models import init_generation_models
+            init_generation_models(db)
             if 'notes' not in {column['name'] for column in db.execute('PRAGMA table_info(music_metadata)')}:
                 db.execute("ALTER TABLE music_metadata ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
             db.execute('CREATE TABLE IF NOT EXISTS music_workspaces (name TEXT PRIMARY KEY, created REAL NOT NULL)')

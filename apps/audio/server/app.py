@@ -59,6 +59,8 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
     register_song_covers(app, manager, secured)
     from .music_languages import register_music_languages
     register_music_languages(app, manager, secured)
+    from .music_generation_models import register_generation_models
+    register_generation_models(app, manager, secured)
     from .music_collections import register_collection_annotations
     register_collection_annotations(app, manager, secured)
     from .music_mobile import register_music_mobile
@@ -131,7 +133,7 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         params['source_job_id'] = edit.job_id
         params['source_audio_index'] = edit.audio_index
         from .music_sources import song_snapshot
-        params['source_song'] = song_snapshot(original, edit.audio_index)
+        params['source_song'] = song_snapshot(original, edit.audio_index, manager.db_path)
         params['source_title'] = params['source_song']['title']
         params['reference'] = edit.reference
         if edit.action:

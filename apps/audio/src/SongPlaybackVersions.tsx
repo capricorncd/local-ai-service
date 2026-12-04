@@ -31,7 +31,7 @@ export function SongPlaybackVersions({jobId,index,api,play}:{jobId:string;index:
  }
  return <section className="song-details-section" aria-label={t('播放版本')}>
   <div className="song-details-section-heading"><h3>{t('播放版本')}</h3>
-   <button type="button" className="button light" disabled={loading||busy} onClick={()=>void update()}><RefreshCw size={14}/>{t('刷新目录')}</button>
+   <button type="button" className="icon-button" aria-label={t('刷新目录')} title={t('刷新目录')} disabled={loading||busy} onClick={()=>void update()}><RefreshCw size={16} aria-hidden="true"/></button>
   </div>
   {error&&<p role="alert" className="song-error">{error}</p>}
   {loading&&<p className="muted" role="status">{t('正在加载…')}</p>}

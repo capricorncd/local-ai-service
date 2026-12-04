@@ -3,9 +3,10 @@ import json
 from pathlib import Path
 from fastapi import HTTPException
 from .lyrics_text_edits import recording_lyrics
+from .music_generation_models import snapshot_model
 
 
-def song_snapshot(job, index):
+def song_snapshot(job, index, db_path=None):
     request = job['request']
     file = (job.get('result') or {}).get('files', [])[index]
     metadata = job.get('song_metadata', {}).get(str(index), {})
@@ -15,7 +16,7 @@ def song_snapshot(job, index):
             'title': title, 'group': metadata.get('group', request.get('source_group', request.get('workspace', ''))),
             'created': job['created'], 'duration': file.get('duration'),
             'time_kind': request.get('source_time_kind', 'generated'),
-            'model': (job.get('result') or {}).get('model'),
+            'model': snapshot_model(db_path, job, index) if db_path else (job.get('result') or {}).get('model'),
             'style': request.get('style', ''), 'lyrics': recording_lyrics(request, index)}
 
 
@@ -42,7 +43,7 @@ def cover_source(manager, job_id):
             index = int(request.get('source_audio_index') or 0)
             files = (original.get('result') or {}).get('files', [])
             if original['service'] == 'music' and 0 <= index < len(files):
-                source = song_snapshot(original, index)
+                source = song_snapshot(original, index, manager.db_path)
                 available = index not in original.get('deleted_indices', []) and Path(files[index]['path']).is_file()
                 source['available'] = available
                 if available:

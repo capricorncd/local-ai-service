@@ -1,9 +1,44 @@
-import {Select} from '../../../packages/ui/src/Select';
 import {useState} from 'react';
-import {RefreshCw} from 'lucide-react';
-import {songLanguageOptions} from './songLanguages';
-export function SongLanguage({value,save,disabled}:{value:string;save:(language:string|null)=>Promise<void>;disabled:boolean}){
-    const [busy,setBusy]=useState(false),[error,setError]=useState('');
-    async function change(language:string|null){if(busy||disabled)return;setBusy(true);setError('');try{await save(language);}catch(e){setError(String(e));}finally{setBusy(false);}}
-    return <section className="song-details-section song-language-section" aria-label="歌曲语言"><label>歌曲语言<div className="actions"><Select aria-label="设置歌曲语言" value={value||'und'} disabled={busy||disabled} onChange={e=>void change(e.target.value)}>{songLanguageOptions.map(([code,label])=><option key={code} value={code}>{label}</option>)}</Select><button className="icon-button" aria-label="按歌词重新识别语言" title="按歌词重新识别语言" disabled={busy||disabled} onClick={()=>void change(null)}><RefreshCw size={15}/></button></div></label>{error&&<p className="song-error" role="alert">{error}</p>}</section>;
+import {Pencil} from 'lucide-react';
+import {Dialog} from '../../../packages/ui/src/Dialog';
+import {Select} from '../../../packages/ui/src/Select';
+import {songLanguageName, songLanguageOptions} from './songLanguages';
+import {t} from './i18n';
+
+export function SongLanguage({value, save, disabled}: {
+    value: string; save: (language: string | null) => Promise<void>; disabled: boolean;
+}) {
+    const [open, setOpen] = useState(false);
+    const [draft, setDraft] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const language = value || 'und';
+    const name = t(songLanguageName(language));
+    const canSave = !busy && !disabled && draft !== language;
+    async function saveDraft() {
+        if (!canSave) return;
+        setBusy(true);
+        setError('');
+        try { await save(draft || null); setOpen(false); }
+        catch (reason) { setError(String(reason)); }
+        finally { setBusy(false); }
+    }
+    return <>
+        <button type="button" className="song-detail-tag" aria-label={t('设置歌曲语言') + ' · ' + name}
+            aria-haspopup="dialog" aria-expanded={open} title={name} disabled={disabled}
+            onClick={() => {setDraft(language); setError(''); setOpen(true);}}>
+            <span>{name}</span><Pencil size={12} aria-hidden="true"/>
+        </button>
+        {open && <Dialog title={t('设置歌曲语言')} onClose={() => {if (!busy) setOpen(false);}} footer={<>
+            <button type="button" className="button light" disabled={busy} onClick={() => setOpen(false)}>{t('取消')}</button>
+            <button type="button" className="button primary" disabled={!canSave} onClick={() => void saveDraft()}>{t('保存')}</button>
+        </>}>
+            <Select autoFocus aria-label={t('设置歌曲语言')} value={draft} disabled={busy || disabled}
+                onChange={e => setDraft(e.currentTarget.value)}>
+                <option value="">{t('按歌词重新识别语言')}</option>
+                {songLanguageOptions.map(([code,label]) => <option key={code} value={code}>{t(label)}</option>)}
+            </Select>
+            {error && <p className="song-error" role="alert">{error}</p>}
+        </Dialog>}
+    </>;
 }

@@ -7,6 +7,7 @@ import {SongNotes} from './SongNotes';
 import {SongCovers} from './SongCovers';
 import {SongPlaybackVersions} from './SongPlaybackVersions';
 import {SongLanguage} from './SongLanguage';
+import {SongGenerationModel} from './GenerationModels';
 import type {SongJob} from './MusicSongs';
 import {SongTiming, songDuration} from './SongTiming';
 import {PlaybackMark} from './PlaybackMark';
@@ -76,7 +77,7 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
             setCopyStatus(t('复制失败，请重试。'));
         }
     }
-    return <section className="panel song-details-panel" aria-label={t('歌曲详情')} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
+    return <section className="panel song-details-panel" aria-label={t('歌曲详情')} onKeyDown={e=>{if(e.key==='Escape'&&!(e.target as HTMLElement).closest('dialog')){e.stopPropagation();onClose();}}}>
         <div className="song-details-header"><h2>{t('歌曲详情')}</h2><button type="button" className="icon-button" title={t('关闭歌曲详情')} aria-label={t('关闭歌曲详情')} onClick={onClose}><X size={18}/></button></div>
         <div className="song-details-body">
             <div className="song-details-title-row">
@@ -84,11 +85,13 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
                 <button type="button" className="song-title-icon" aria-label={t('复制工作区名称/歌名')} title={t('复制工作区名称/歌名')} onClick={()=>copy(`${workspaceName}/${title}`)}><Copy size={16}/></button>
             </div>
             <SongTiming created={job.created} duration={songDuration(file?.duration,request.source_duration)} fileTime={request.source_time_kind==='file_modified'} className="song-details-meta"/>
+            {job.status==='succeeded'&&<div className="song-detail-tags">
+                <SongGenerationModel api={api} jobId={job.id} index={index} rawModel={(isStem?sourceJob:job)?.result?.model} importSource={request.import_source} disabled={disabled}/>
+                <SongLanguage value={language} save={onSaveLanguage} disabled={disabled}/>
+            </div>}
             {file&&<SongPlaybackVersions jobId={job.id} index={index} api={api} play={onPlaySource}/>}
             <SongCovers key={`${job.id}-${index}`} jobId={job.id} index={index} api={api} disabled={disabled}/>
-            <SongLanguage value={language} save={onSaveLanguage} disabled={disabled}/>
-            {(job.result?.model || sourceJob?.result?.model) && <p className="song-details-model">{job.result?.model || sourceJob?.result?.model}</p>}
-            {!!request.import_source&&<p className="muted">{t('外部导入')}{file?' · '+t('音频引用原文件'): ' · '+t('仅歌曲信息')}</p>}
+            {!!request.import_source&&!file&&<p className="muted">{t('仅歌曲信息')}</p>}
             {isStem && <p className="muted">{t('来源：{0}',String(job.request.source_title || ''))}</p>}
             {isCover&&<section className="song-details-section" aria-label={t('Cover 来源歌曲')}><h3>{t('Cover 来源歌曲')}</h3>
                 {sourceLoading?<p className="muted">{t('正在加载…')}</p>:sourceError?<p className="song-error" role="alert">{sourceError}</p>:coverSource?<>
