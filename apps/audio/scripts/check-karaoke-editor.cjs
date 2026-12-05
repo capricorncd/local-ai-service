@@ -192,6 +192,16 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.400','00:01.525','00:01.900','00:02.900']);
   await firstStart.fill('00:01.000');await firstStart.blur();
   assert.deepEqual(await wordTimes(rows.nth(0)),['00:01.000','00:02.125','00:02.500','00:03.500']);
+  for(const [name,icon] of [['当前时间作为开始','arrow-left-to-line'],['当前时间作为结束','arrow-left-from-line']]){
+   const button=rows.nth(0).getByRole('button',{name,exact:true});
+   assert.equal(await button.getAttribute('title'),name);
+   assert.equal(await button.innerText(),'');
+   assert.equal(await button.locator('svg.lucide-'+icon).count(),1);
+  }
+  const setEnd=rows.nth(0).getByRole('button',{name:'当前时间作为结束',exact:true});
+  await seek(3.75);await setEnd.click();
+  assert.equal(await firstEnd.inputValue(),'00:03.750');
+  await seek(3.5);await setEnd.click();
   await seek(2);
   await rows.nth(0).getByRole('button',{name:'当前时间作为开始',exact:true}).click();
   assert.deepEqual(await wordTimes(rows.nth(0)),['00:02.000','00:03.125','00:03.500','00:04.500']);
@@ -210,7 +220,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await seek(7);
   await current.filter({hasText:'Don’t call me king'}).waitFor();
   const styles=()=>rows.nth(2).evaluate(row=>({
-   input:getComputedStyle(row.querySelector('.karaoke-time-fields > label > input')).backgroundColor,
+   input:getComputedStyle(row.querySelector('.karaoke-time-field > input')).backgroundColor,
    button:getComputedStyle(row.querySelector('.button')).backgroundColor,
    preview:getComputedStyle(row.querySelector('.karaoke-line-preview')).backgroundColor,
    active:getComputedStyle(row).backgroundColor,
@@ -547,13 +557,18 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await note(0).press('Escape');
   assert.equal(await page.getByRole('button',{name:'保存',exact:true}).isDisabled(),true);
   const pressedParts=index=>voiceGroup(index).getByRole('button').evaluateAll(buttons=>buttons.filter(button=>button.getAttribute('aria-pressed')==='true').map(button=>button.textContent));
-  const lineRanges=()=>page.locator('.karaoke-time-fields > label > input').evaluateAll(inputs=>inputs.map(input=>input.value));
+  const lineRanges=()=>page.locator('.karaoke-time-field > input').evaluateAll(inputs=>inputs.map(input=>input.value));
   assert.equal(await page.locator('.karaoke-vocal-tag[aria-pressed=true]').count(),0,'Unmarked timelines default to no vocal parts');
   const tagBounds=await voiceGroup(0).getByRole('button',{name:'男',exact:true}).boundingBox();
   assert.ok(tagBounds.height<=24&&tagBounds.width<=26,'Vocal tags stay compact');
   const editorViewport=page.viewportSize();
-  for(const width of [editorViewport.width,640]){
+  for(const width of [editorViewport.width,640,400]){
    await page.setViewportSize({...editorViewport,width});
+   const timeCenters=await rows.first().locator('.karaoke-time-field').evaluateAll(fields=>fields.map(field=>{
+    const centerY=node=>{const {top,height}=node.getBoundingClientRect();return top+height/2;};
+    return {input:centerY(field.querySelector('input')),button:centerY(field.querySelector('button'))};
+   }));
+   assert.ok(timeCenters.every(({input,button})=>Math.abs(input-button)<=1),'Each time button is centered on its input');
    const actions=rows.first().locator('.karaoke-line-actions');
    const controls=await actions.locator('button,input[type=radio]').evaluateAll(nodes=>nodes.map(node=>{
     const {left,right,top,height}=node.getBoundingClientRect();
@@ -562,6 +577,13 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
    assert.deepEqual(controls.map(control=>control.label),['试听本行','男','女','合','唱','说']);
    assert.ok(controls.slice(1).every((control,i)=>control.left>=controls[i].right&&Math.abs(control.center-controls[0].center)<2),'Preview and tags stay together when the time controls wrap');
    assert.ok(controls.at(-1).right<=width,'Tags fit inside the viewport');
+   if(width===editorViewport.width){
+    const noteBox=await note(0).boundingBox();
+    for(const center of [timeCenters[1].input,controls[0].center,noteBox.y+noteBox.height/2]){
+     assert.ok(Math.abs(center-timeCenters[0].input)<=1,'Inputs and actions share the same vertical center');
+    }
+   }
+   if(width===400)assert.ok(timeCenters[1].input>timeCenters[0].input+1,'Time fields wrap as complete pairs');
   }
   await page.setViewportSize(editorViewport);
   const originalRanges=await lineRanges();
@@ -687,7 +709,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(),sorted);
   await note(0).press('Escape');
   const shiftButton=name=>page.getByRole('button',{name,exact:true});
-  const starts=()=>rows.locator('.karaoke-time-fields > label:first-child > input').evaluateAll(inputs=>inputs.map(input=>input.value));
+  const starts=()=>rows.locator('.karaoke-time-field:first-child > input').evaluateAll(inputs=>inputs.map(input=>input.value));
   await shiftButton('整体提前').click();
   assert.deepEqual(await starts(),['00:00.900','00:02.900','00:05.900']);
   assert.deepEqual(await wordTimes(rows.first()),['00:00.900','00:02.025','00:02.400','00:03.400']);

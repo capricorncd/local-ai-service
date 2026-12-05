@@ -1,7 +1,7 @@
 import {Select} from '../../../packages/ui/src/Select';
 import {useEffect,useId,useImperativeHandle,useMemo,useRef,useState,type Ref} from 'react';
 import {Autocomplete,Dialog,DialogActions} from '@local-ai/ui';
-import {AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2,Pencil} from 'lucide-react';
+import {ArrowLeftFromLine,ArrowLeftToLine,AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2,Pencil} from 'lucide-react';
 import type {Karaoke,VocalDelivery,VocalPart} from './LyricsPanel';
 import {formatLyricTime,parseLyricTime,retimeLine,shiftLineStart} from './karaokeTiming';
 import {anchorWordBounds,correctLineOverlaps,lastLineAtPlayhead,lineTimingIssues} from './karaokeTiming';
@@ -189,6 +189,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
  }
  const input=(key:string,ms:number|null,label:string,apply:(ms:number|null)=>void,liveStep=false,locked=false,tabValue?:()=>number|null)=><input
   key={key}
+  id={formId+'-'+key}
   aria-label={label}
   aria-keyshortcuts={locked?undefined:tabValue?'ArrowUp ArrowDown Tab':'ArrowUp ArrowDown'}
   disabled={locked}
@@ -229,7 +230,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   row.scrollIntoView({behavior:'smooth',block:'center'});
   const line=draft.lines[locateTarget];
   const missingStart=(()=>{try{return parseLyricTime(value(locateTarget+':start',line.start_ms))===null;}catch{return true;}})();
-  const fields=row.querySelectorAll<HTMLInputElement>('.karaoke-time-fields > label > input');
+  const fields=row.querySelectorAll<HTMLInputElement>('.karaoke-time-field > input');
   (fields[issues.size||missingStart?0:1]??fields[0])?.focus({preventScroll:true});
  }}><LocateFixed size={14}/>{t('定位未设时间')}</button>;
  const errorMessage=<>{alignmentMessage&&<p role="status" className="karaoke-alignment-report">{alignmentMessage}</p>}{error&&<p role="alert" className="song-error">{error}</p>}</>;
@@ -336,10 +337,18 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
     </div>
     {issues.get(i)?.map(message=><p className="karaoke-line-error" key={message}>{message}</p>)}
     <div className="karaoke-time-fields">
-     <label>{t('开始')}{input(i+':start',line.start_ms,t('第 {0} 行开始',i+1),ms=>applyStart(i,ms),true,false,i>0?()=>parseLyricTime(value((i-1)+':end',draft.lines[i-1].end_ms)):undefined)}</label>
-     <button type="button" className="button light" onClick={()=>applyStart(i,Math.round(time()))}>{t('当前时间作为开始')}</button>
-     <label>{t('结束')}{input(i+':end',line.end_ms,t('第 {0} 行结束',i+1),ms=>applyLine(i,line.start_ms,ms),false,false,i+1<draft.lines.length?()=>parseLyricTime(value((i+1)+':start',draft.lines[i+1].start_ms)):undefined)}</label>
-     <button type="button" className="button light" onClick={()=>applyLine(i,line.start_ms,Math.round(time()))}>{t('当前时间作为结束')}</button>
+     <div className="karaoke-time-field">
+      <label htmlFor={formId+'-'+i+':start'}>{t('开始')}</label>
+      {input(i+':start',line.start_ms,t('第 {0} 行开始',i+1),ms=>applyStart(i,ms),true,false,i>0?()=>parseLyricTime(value((i-1)+':end',draft.lines[i-1].end_ms)):undefined)}
+      <button type="button" className="button light karaoke-time-button" title={t('当前时间作为开始')} aria-label={t('当前时间作为开始')}
+       onClick={()=>applyStart(i,Math.round(time()))}><ArrowLeftToLine size={16} aria-hidden="true"/></button>
+     </div>
+     <div className="karaoke-time-field">
+      <label htmlFor={formId+'-'+i+':end'}>{t('结束')}</label>
+      {input(i+':end',line.end_ms,t('第 {0} 行结束',i+1),ms=>applyLine(i,line.start_ms,ms),false,false,i+1<draft.lines.length?()=>parseLyricTime(value((i+1)+':start',draft.lines[i+1].start_ms)):undefined)}
+      <button type="button" className="button light karaoke-time-button" title={t('当前时间作为结束')} aria-label={t('当前时间作为结束')}
+       onClick={()=>applyLine(i,line.start_ms,Math.round(time()))}><ArrowLeftFromLine size={16} aria-hidden="true"/></button>
+     </div>
      <div className="karaoke-line-actions">
       <button type="button" className="button light karaoke-line-preview" aria-label={t('试听第 {0} 行',i+1)} disabled={!preview||!onPlayLine} onClick={async()=>{
        if(!preview||!onPlayLine)return;

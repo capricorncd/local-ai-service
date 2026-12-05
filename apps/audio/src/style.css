@@ -178,7 +178,11 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 
 .song-heading-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}.song-heading-actions .song-favorite{width:30px;height:30px;padding:5px}.song-card-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;margin-top:10px}.music-workspace .music-song .song-card-footer .song-created-meta{margin:0}.song-card-footer .song-stars{margin-left:auto}.music-song-heading+.actions{margin-top:12px}
 
-.karaoke-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;font-variant-numeric:tabular-nums}.karaoke-seek small{min-width:100px;font-variant-numeric:tabular-nums}.karaoke-editor fieldset{border:0;margin:0;padding:0;min-width:0}.karaoke-edit-line{border-bottom:1px solid var(--border);padding:16px 0}.karaoke-time-fields{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:10px 0}.karaoke-time-fields>label{margin:0;width:135px}.karaoke-time-fields input,.karaoke-edit-word input{font-variant-numeric:tabular-nums}.karaoke-editor summary{cursor:pointer;color:var(--ui-accent-text);padding:8px 0}.karaoke-edit-word{display:grid;grid-template-columns:minmax(80px,1fr) 135px 135px;align-items:center;gap:10px;margin:6px 0}.karaoke-editor>.actions{margin-top:16px}.now-playing-lyrics{width:100%;min-width:0;border-top:1px solid var(--border);background:var(--ui-surface)}.now-playing-lyrics .karaoke-stage{padding:12px 20px;border-radius:0;background:var(--ui-raised)}.now-playing-lyrics .karaoke-current{font-size:22px;min-height:1.6em}.now-playing-lyrics .karaoke-next{margin-top:2px;font-size:12px}@media(max-width:650px){.karaoke-edit-word{grid-template-columns:1fr 110px 110px}.karaoke-time-fields .button{font-size:11px;padding:10px}}
+.karaoke-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;font-variant-numeric:tabular-nums}.karaoke-seek small{min-width:100px;font-variant-numeric:tabular-nums}.karaoke-editor fieldset{border:0;margin:0;padding:0;min-width:0}.karaoke-edit-line{border-bottom:1px solid var(--border);padding:16px 0}.karaoke-time-fields{--karaoke-control-height:42px;display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:10px 0}
+.karaoke-time-field{display:grid;grid-template-columns:minmax(0,135px) auto;align-items:center;gap:9px 10px;max-width:100%}
+.karaoke-time-field>label{grid-column:1/-1;margin:0}
+.karaoke-time-field>input,.karaoke-vocal-note>input{display:block;min-width:0;height:var(--karaoke-control-height)}
+.karaoke-time-fields input,.karaoke-edit-word input{font-variant-numeric:tabular-nums}.karaoke-editor summary{cursor:pointer;color:var(--ui-accent-text);padding:8px 0}.karaoke-edit-word{display:grid;grid-template-columns:minmax(80px,1fr) 135px 135px;align-items:center;gap:10px;margin:6px 0}.karaoke-editor>.actions{margin-top:16px}.now-playing-lyrics{width:100%;min-width:0;border-top:1px solid var(--border);background:var(--ui-surface)}.now-playing-lyrics .karaoke-stage{padding:12px 20px;border-radius:0;background:var(--ui-raised)}.now-playing-lyrics .karaoke-current{font-size:22px;min-height:1.6em}.now-playing-lyrics .karaoke-next{margin-top:2px;font-size:12px}@media(max-width:650px){.karaoke-edit-word{grid-template-columns:1fr 110px 110px}.karaoke-time-fields .button{font-size:11px;padding:10px}}
 
 /* Selected songs open an independently scrolling details pane. */
 .song-timing{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px;min-width:0;font-size:11px;line-height:1.7}
@@ -307,6 +311,7 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 .karaoke-active-badge{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;padding:3px 8px;border-radius:20px;background:var(--ui-accent);color:var(--ui-on-accent);font-size:11px;font-weight:500;white-space:nowrap}
 .karaoke-editor input{background:var(--ui-input);color:var(--ui-text);font-weight:500}
 .karaoke-editor .button.light{background:var(--ui-raised);border-color:var(--ui-border);color:var(--ui-text)}
+.karaoke-time-fields .karaoke-time-button{width:36px;height:36px;padding:0}
 .karaoke-editor .button.light:not(:disabled):hover{background:var(--ui-accent-soft);border-color:var(--ui-accent);color:var(--ui-accent-text)}
 .karaoke-editor .button.karaoke-line-preview{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-on-accent)}
 .karaoke-editor .button.karaoke-line-preview:not(:disabled):hover{background:var(--ui-accent-hover);color:var(--ui-on-accent)}
@@ -364,7 +369,7 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 
 .karaoke-vocal-tools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0;color:var(--ui-muted);font-size:12px}
 .karaoke-editor .karaoke-vocal-tools .button{padding:4px 8px;font-size:12px;min-height:26px}
-.karaoke-line-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
+.karaoke-line-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;min-height:var(--karaoke-control-height)}
 .karaoke-time-fields .karaoke-vocal-note{flex:1 1 12rem;min-width:0;max-width:28rem;font:inherit}
 .karaoke-vocal-tags,.karaoke-delivery-tags{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
 .karaoke-delivery-tags{padding-inline-start:8px;border-inline-start:1px solid var(--ui-border)}
