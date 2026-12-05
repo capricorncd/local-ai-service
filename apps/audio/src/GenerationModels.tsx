@@ -10,6 +10,10 @@ type Model = {id: number; name: string};
 type Selection = {models: Model[]; model_id: number | null; original_id: number | null};
 const catalogPath = '/v1/music/generation-models';
 
+export function normalizeModelVersion(name: string) {
+  return name.replace(/V(?=[0-9])/g, 'v');
+}
+
 function useModelData<T>(api: Api, path: string, visible: boolean) {
   const online = useContext(ApiReadyContext);
   const latestApi = useRef(api);
@@ -38,7 +42,7 @@ export function SongGenerationModel({api, jobId, index, rawModel, importSource, 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<number | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
-  const fallback = rawModel?.trim();
+  const fallback = normalizeModelVersion(rawModel?.trim() ?? '');
   const libraryLabel = typeof importSource === 'string' && importSource.endsWith('-library')
     ? importSource.replaceAll('-', ' ').toLowerCase() : undefined;
   const modelName = (data ? data.models.find(model => model.id === data.model_id)?.name
@@ -85,7 +89,7 @@ export function GenerationModelSettings({api}: {api: Api}) {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const value = name.trim();
+  const value = normalizeModelVersion(name.trim());
   const duplicate = data?.some(model => model.id !== editing?.id && model.name.toLowerCase() === value.toLowerCase());
   function reset() { setEditing(null); setName(''); }
   async function save() {

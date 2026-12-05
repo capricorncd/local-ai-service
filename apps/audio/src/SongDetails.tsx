@@ -7,7 +7,7 @@ import {SongNotes} from './SongNotes';
 import {SongCovers} from './SongCovers';
 import {SongPlaybackVersions} from './SongPlaybackVersions';
 import {SongLanguage} from './SongLanguage';
-import {SongGenerationModel} from './GenerationModels';
+import {normalizeModelVersion, SongGenerationModel} from './GenerationModels';
 import type {SongJob} from './MusicSongs';
 import {SongTiming, songDuration} from './SongTiming';
 import {PlaybackMark} from './PlaybackMark';
@@ -98,7 +98,7 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
                     <p className="song-details-text">{coverSource.title||t('上传的参考音频')}</p>
                     {coverSource.group&&<p className="muted">{t('来源工作区')} · {coverSource.group}</p>}
                     {typeof coverSource.created==='number'&&<SongTiming created={coverSource.created} duration={coverSource.duration} fileTime={coverSource.time_kind==='file_modified'}/>}
-                    {coverSource.model&&<p className="song-details-model">{coverSource.model}</p>}
+                    {coverSource.model&&<p className="song-details-model">{normalizeModelVersion(coverSource.model)}</p>}
                     {coverSource.kind==='upload'&&!coverSource.original_name_saved&&<p className="muted">{t('原始文件名未保存')}</p>}
                     {coverSource.url?<button type="button" className="button light" onClick={()=>onPlaySource(coverSource.url!,coverSource.title||t('上传的参考音频'))}><PlaybackMark source={coverSource.url} label={t('播放来源歌曲')}/></button>:coverSource.available===false&&<p className="muted">{t('来源歌曲已移除或音频不可用')}</p>}
                     {(coverSource.style||coverSource.lyrics)&&<details><summary>{t('来源提示词与歌词')}</summary>{coverSource.style&&<p className="song-details-text">{coverSource.style}</p>}{coverSource.lyrics&&<p className="song-details-text song-details-lyrics">{coverSource.lyrics}</p>}</details>}

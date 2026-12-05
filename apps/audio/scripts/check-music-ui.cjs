@@ -31,6 +31,7 @@ imports[0].request.title='Imported-cover-0';
 imports[0].result.files[0].duration=0; // Legacy result must fall back to known source duration.
 imports[1].request.source_duration=0; // Unknown duration must never look like a zero-length song.
 imports[0].result.model='Imported audio';
+imports[1].result.model='Studio V5';
 let deletions = 0;
 let submitted;
 let stopped = 0;
@@ -198,6 +199,22 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       const settings=page.locator('details').filter({has:page.locator('summary').getByText('生成模型',{exact:true})});
       await page.getByRole('button',{name:'Workspaces',exact:true}).click();
       await page.getByRole('button',{name:'进入工作区 导入测试',exact:true}).click();
+      const selectionUrl='**/v1/music/jobs/archive-1/songs/0/generation-model';
+      let releaseSelection;
+      const selectionGate=new Promise(resolve=>{releaseSelection=resolve;});
+      await page.route(selectionUrl,async route=>{await selectionGate;await route.fallback();});
+      await page.getByRole('article',{name:'查看歌曲详情：Imported 1',exact:true}).press('Enter');
+      assert.equal(await tag.innerText(),'Studio v5');
+      const initialTagBounds=await tag.boundingBox();
+      const selectionResponse=page.waitForResponse(response=>response.url().endsWith('/archive-1/songs/0/generation-model'));
+      releaseSelection();
+      await selectionResponse;
+      await tag.click();
+      assert.equal(await model.locator('option:checked').innerText(),'Studio v5');
+      await dialog.getByRole('button',{name:'取消',exact:true}).click();
+      assert.equal(await tag.innerText(),'Studio v5');
+      assert.deepEqual(await tag.boundingBox(),initialTagBounds);
+      await page.unroute(selectionUrl);
       await card.press('Enter');
       assert.equal(await tag.innerText(),'未设置');
       assert.equal(await dialog.count(),0);

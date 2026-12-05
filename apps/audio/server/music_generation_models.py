@@ -1,3 +1,5 @@
+import re
+
 from fastapi import HTTPException
 from pydantic import Field
 
@@ -7,6 +9,10 @@ from .music_song_covers import require_song
 
 
 DEFAULT_MODELS = ('SUNO v4.5', 'SUNO v4.5+', 'SUNO v5', 'SUNO v5.5', 'SUNO v6', 'YuE', 'YuE2', '妙音')
+
+
+def normalize_model_version(name: str) -> str:
+    return re.sub(r'V(?=[0-9])', 'v', name)
 
 
 class ModelName(StrictModel):
@@ -34,7 +40,7 @@ def model_by_name(db, name):
 
 
 def imported_model(db, name, origin):
-    name = name.strip() if isinstance(name, str) else ''
+    name = normalize_model_version(name.strip()) if isinstance(name, str) else ''
     if not name or name.lower() == 'imported audio':
         return None
     if isinstance(origin, str) and origin.endswith('-library') and name.lower() == origin.lower().replace('-', ' '):
@@ -67,7 +73,8 @@ def original_model(db, job):
 
 
 def catalog(db):
-    return [dict(row) for row in db.execute('SELECT id,name FROM music_generation_models ORDER BY name COLLATE NOCASE')]
+    return [{'id': row['id'], 'name': normalize_model_version(row['name'])}
+            for row in db.execute('SELECT id,name FROM music_generation_models ORDER BY name COLLATE NOCASE')]
 
 
 def song_selection(db, job, index):
@@ -81,7 +88,7 @@ def snapshot_model(db_path, job, index):
     with connect(db_path) as db:
         db.execute('BEGIN IMMEDIATE')
         model = assigned_model(db, job['id'], index) or original_model(db, job)
-        return model['name'] if model else None
+        return normalize_model_version(model['name']) if model else None
 
 
 def register_generation_models(app, manager, secured):
@@ -101,7 +108,7 @@ def register_generation_models(app, manager, secured):
             return catalog(db)
 
     def save_name(value, model_id=None):
-        name = value.name.strip()
+        name = normalize_model_version(value.name.strip())
         if not name or name.lower() == 'imported audio':
             raise HTTPException(422, '请输入有效的模型名称')
         with connect(manager.db_path) as db:
