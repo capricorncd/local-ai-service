@@ -17,6 +17,7 @@
         "height": 920,
         "minWidth": 1060,
         "minHeight": 740,
+        "visible": false,
         "backgroundColor": "#f4f6f8",
         "dragDropEnabled": false,
         "decorations": false

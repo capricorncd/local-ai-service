@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[path = "../../../../packages/desktop/window_state.rs"]
+mod window_state;
+
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, process::{Child, Command, Stdio}, sync::Mutex};
 use tauri::Manager;
@@ -132,6 +135,7 @@ fn system_language() -> String {
 fn main() {
     tauri::Builder::default().plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            window_state::show_main_window(app)?;
             let exe_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
             let project = if exe_dir.join("apps/story/server/run.py").is_file() {exe_dir.join("apps/story")} else {PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()};
             let home = project.parent().unwrap().parent().unwrap().join("data/story");
