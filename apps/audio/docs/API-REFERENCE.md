@@ -29,7 +29,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/mobile/api/cover` | 独立手机 Bearer；查询参数 name，返回专辑封面图片，缺失时 404。 |
 | GET | `/mobile/api/library` | 独立手机 Bearer；返回 {workspaces,albums,songs}。工作区 count 为全部可见成功歌曲数，专辑 count 仅收录歌曲；两类目录各含独立 rating/favorite 和 created。songs 含完整历史及导入、评分收藏、in_album、language、created、cover_id；不含本机路径及生成提示词。 工作区另含 updated：全部未删除歌曲中最大 job.created（Unix 秒），空工作区为 null；工作区日期排序使用 updated，created 保留。 |
 | GET | `/mobile/api/songs/{job_id}/{index}/cover` | 独立手机 Bearer；返回选定歌曲封面图片，未指定时继承当前工作区专辑封面；都没有时 404。 |
-| GET | `/mobile/api/songs/{job_id}/{index}/lyrics` | 独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms，有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。 |
+| GET | `/mobile/api/songs/{job_id}/{index}/lyrics` | 独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms；有字词数据时包含 words（text、start_ms、end_ms），无效或越出本行的字词时间返回 null。有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。 |
 | GET | `/mobile/stream/{ticket}` | 单曲票据授权，返回音频 FileResponse，支持 HTTP Range；过期、撤销、歌曲被删除或文件丢失时 404。 |
 | GET | `/v1/categories` | 返回 `{category,count}` 数组；基于当前已激活音效库目录。 |
 | GET | `/v1/config` | HTTP 200 Config 对象；保存配置和当前激活配置可能不同。 |
@@ -333,7 +333,7 @@ HTTP 200 `{status: ok, app: local-ai-service, version}`；无需认证，不代�
 
 ### GET /mobile/api/songs/{job_id}/{index}/lyrics
 
-独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms，有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。
+独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms；有字词数据时包含 words（text、start_ms、end_ms），无效或越出本行的字词时间返回 null。有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。
 
 实现：`apps/audio/server/music_mobile.py` → `song_lyrics`。
 

@@ -18,7 +18,7 @@ def test_mobile_lyrics_projection_and_latest_timing_direct(tmp_path):
             db.execute('INSERT INTO music_lyric_translations VALUES (?,?,?,?,?,?,?)',('song',0,language,'第一行\n第二行',1,1,deleted))
         for job_id,created,stale in [('aligned',1,False),('stale',2,True)]:
             request={'source_job_id':'song','source_audio_index':0,'source_audio_stale':stale}
-            result={'files':[{'path':str(tmp_path/'private.json')}],'karaoke':{'lines':[{'text':'Original one','start_ms':1000,'end_ms':2000,'words':[]},{'text':'Original two','start_ms':3000,'end_ms':4000,'private_path':'never expose','vocal_parts':['female','chorus','private']},{'text':'Unknown','start_ms':False,'end_ms':True}]}}
+            result={'files':[{'path':str(tmp_path/'private.json')}],'karaoke':{'lines':[{'text':'Original one','start_ms':1000,'end_ms':2000,'words':[{'text':'Original one','start_ms':1000,'end_ms':2000,'private_path':'never expose'},{'text':'?','start_ms':False,'end_ms':True}]},{'text':'Original two','start_ms':3000,'end_ms':4000,'private_path':'never expose','vocal_parts':['female','chorus','private']},{'text':'Unknown','start_ms':False,'end_ms':True}]}}
             db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,NULL)',(job_id,'lyrics','succeeded',created,created,json.dumps(request),json.dumps(result)))
     route=next(r for r in app.routes if r.path=='/mobile/api/songs/{job_id}/{index}/lyrics')
     with pytest.raises(HTTPException) as error:route.dependant.dependencies[0].call(None)
@@ -26,7 +26,7 @@ def test_mobile_lyrics_projection_and_latest_timing_direct(tmp_path):
     data=route.endpoint('song',0)
     assert data['lyrics']==original
     assert [t['language'] for t in data['translations']]==['ja','zh-cn']
-    assert data['lines'][0]=={'text':'Original one','start_ms':1000,'end_ms':2000}
+    assert data['lines'][0]=={'text':'Original one','start_ms':1000,'end_ms':2000,'words':[{'text':'Original one','start_ms':1000,'end_ms':2000},{'text':'?','start_ms':None,'end_ms':None}]}
     assert data['lines'][1]['vocal_parts']==['female','chorus']
     assert data['vocal_colors']==VocalColors().model_dump()
     assert data['lines'][2]['start_ms'] is None

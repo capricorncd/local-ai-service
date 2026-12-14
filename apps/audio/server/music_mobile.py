@@ -221,6 +221,17 @@ def register_music_mobile(app, manager, secured):
                      and math.isfinite(start) and math.isfinite(end) and 0 <= start < end)
             public_line = {'text': str(line.get('text') or ''),
                            'start_ms': start if valid else None, 'end_ms': end if valid else None}
+            words = []
+            for word in line.get('words', []) if isinstance(line.get('words'), list) else []:
+                if not isinstance(word, dict) or not isinstance(word.get('text'), str):
+                    continue
+                a, b = word.get('start_ms'), word.get('end_ms')
+                timed = (valid and type(a) in (int, float) and type(b) in (int, float)
+                         and math.isfinite(a) and math.isfinite(b) and start <= a < b <= end)
+                words.append({'text': word['text'], 'start_ms': a if timed else None,
+                              'end_ms': b if timed else None})
+            if words:
+                public_line['words'] = words
             parts = line.get('vocal_parts')
             if isinstance(parts, list):
                 selected = [part for part in ('male', 'female', 'chorus') if part in parts]
