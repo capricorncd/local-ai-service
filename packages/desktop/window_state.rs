@@ -8,6 +8,8 @@ struct WindowState {
     width: f64,
     height: f64,
     maximized: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fullscreen: bool,
 }
 
 impl WindowState {
@@ -28,7 +30,12 @@ impl WindowState {
     }
 
     fn capture(&mut self, window: &WebviewWindow) -> tauri::Result<()> {
-        if window.is_minimized()? || window.is_fullscreen()? {
+        if window.is_minimized()? {
+            return Ok(());
+        }
+        self.fullscreen = window.is_fullscreen()?;
+        if self.fullscreen {
+            // Keep the underlying window mode and its last normal dimensions.
             return Ok(());
         }
         self.maximized = window.is_maximized()?;
@@ -97,6 +104,9 @@ fn restore(window: &WebviewWindow, state: &WindowState) -> tauri::Result<()> {
     if state.maximized {
         window.maximize()?;
     }
+    if state.fullscreen {
+        window.set_fullscreen(true)?;
+    }
     Ok(())
 }
 
@@ -107,6 +117,7 @@ fn track(window: &WebviewWindow) -> tauri::Result<()> {
         width: config.width,
         height: config.height,
         maximized: config.maximized,
+        fullscreen: config.fullscreen,
     });
     restore(window, &state)?;
 
@@ -173,6 +184,7 @@ mod tests {
             width: 1100.0,
             height: 810.0,
             maximized: false,
+            fullscreen: false,
         };
         state.save(&path).unwrap();
         state.width = 1200.0;
@@ -183,6 +195,14 @@ mod tests {
             (restored.width, restored.height, restored.maximized),
             (1200.0, 810.0, true)
         );
+        state.fullscreen = true;
+        state.save(&path).unwrap();
+        let restored = WindowState::read(&path).unwrap();
+        assert!(restored.fullscreen && restored.maximized);
+        assert_eq!((restored.width, restored.height), (1200.0, 810.0));
+        fs::write(&path, br#"{"width":1100,"height":810,"maximized":true}"#).unwrap();
+        let legacy = WindowState::read(&path).unwrap();
+        assert!(legacy.maximized && !legacy.fullscreen);
         fs::write(&path, br#"{"width":0,"height":810,"maximized":true}"#).unwrap();
         assert!(WindowState::read(&path).is_none());
         fs::remove_file(path).unwrap();

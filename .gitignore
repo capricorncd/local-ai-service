@@ -170,6 +170,7 @@ mobile-token
 **/src-tauri/target/
 **/src-tauri/gen/
 /Local-AI-*.exe
+/Local-AI-*.exe.previous-*
 
 # Root compatibility junctions (sources live under apps/audio)
 /docs

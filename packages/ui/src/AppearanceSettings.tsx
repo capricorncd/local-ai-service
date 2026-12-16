@@ -4,7 +4,7 @@ import {useEffect,useState,useSyncExternalStore} from 'react';
 import {getAppearance,subscribeAppearance,setAppearance,resetAppearance,themePresets,validColor,type ThemeMode} from './theme';
 import './theme.css';
 
-export function AppearanceSettings({translate=(text:string)=>text,dialogActions=false}:{translate?:(text:string)=>string;dialogActions?:boolean}){
+export function AppearanceSettings({translate=(text:string)=>text,dialogActions=false,showMaximizeOnStart=true}:{showMaximizeOnStart?:boolean;translate?:(text:string)=>string;dialogActions?:boolean}){
   const value=useSyncExternalStore(subscribeAppearance,getAppearance);
   const [draft,setDraft]=useState(value.accent);
   useEffect(()=>setDraft(value.accent),[value.accent]);
@@ -15,5 +15,5 @@ export function AppearanceSettings({translate=(text:string)=>text,dialogActions=
     <fieldset><legend>{t('主题色')}</legend><div className="ui-appearance-swatches">{themePresets.map(([name,color])=><button type="button" key={color} aria-label={t(name)} title={t(name)} aria-pressed={value.accent.toLowerCase()===color} onClick={()=>setAppearance({...value,accent:color})}><span style={{background:color}}/>{t(name)}</button>)}</div></fieldset>
     <div className="ui-appearance-custom"><label>{t('自定义颜色')}<input type="color" value={value.accent} onChange={e=>setAppearance({...value,accent:e.target.value})}/></label><label>{t('颜色值')}<input type="text" spellCheck={false} value={draft} maxLength={7} aria-invalid={!validColor(draft)} placeholder="#16847d" onChange={e=>{const color=e.target.value;setDraft(color);if(validColor(color))setAppearance({...value,accent:color});}} onBlur={()=>{if(!validColor(draft))setDraft(value.accent);}}/></label></div>
 
-  </section><LayoutSettings/></>;
+  </section><LayoutSettings showMaximizeOnStart={showMaximizeOnStart}/></>;
 }

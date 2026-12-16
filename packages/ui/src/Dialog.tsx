@@ -4,11 +4,11 @@ import {Info,X} from 'lucide-react';
 import './dialog.css';
 const FooterContext=createContext<HTMLDivElement|null>(null);
 export function DialogActions({children}:{children:ReactNode}){const host=useContext(FooterContext);return host?createPortal(children,host):null;}
-export function Dialog({title,children,footer,onClose,wide=false,info}:{title:ReactNode;children:ReactNode;footer?:ReactNode;onClose:()=>void;wide?:boolean;info?:ReactNode}){
+export function Dialog({title,children,footer,onClose,wide=false,info,hideHeaderClose=false}:{title:ReactNode;children:ReactNode;footer?:ReactNode;onClose:()=>void;wide?:boolean;info?:ReactNode;hideHeaderClose?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),id=useId();const [host,setHost]=useState<HTMLDivElement|null>(null);
  useEffect(()=>{const node=ref.current;node?.showModal();if(document.activeElement?.closest('.ui-info'))node?.focus();return()=>node?.close();},[]);
  return <dialog ref={ref} tabIndex={-1} className={'ui-dialog'+(wide?' ui-dialog-wide':'')} aria-labelledby={id} onCancel={e=>{e.preventDefault();e.stopPropagation();onClose();}}>
- <div className="ui-dialog-layout"><div className="ui-dialog-header"><h2 id={id}>{title}</h2>{info}<button type="button" aria-label="关闭" onClick={onClose}><X size={20}/></button></div>
+ <div className="ui-dialog-layout"><div className="ui-dialog-header"><h2 id={id}>{title}</h2>{info}{!hideHeaderClose&&<button type="button" aria-label="关闭" onClick={onClose}><X size={20}/></button>}</div>
  <FooterContext.Provider value={host}><div className="ui-dialog-body">{children}</div></FooterContext.Provider>
  <div className="ui-dialog-footer" ref={setHost}>{footer}</div></div></dialog>;
 }
