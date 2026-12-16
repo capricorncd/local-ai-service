@@ -4,6 +4,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
@@ -93,6 +94,85 @@ def test_per_project_identity_and_empty_optional_data(service, tmp_path):
         assert r.status_code == 201
     assert len(c.get('/v1/mv/plans').json()['plans']) == 2
     assert c.post('/v1/projects/' + p['id'] + '/mv/plans', json={**payload(), 'title': '   '}).status_code == 422
+
+
+def test_transfer_to_existing_storyboard(service):
+    client, project, _ = service
+    root = '/v1/projects/' + project['id']
+    episode = project['chapters'][0]['episodes'][0]
+    episode['script'] = '已有的分镜剧本'
+    episode['shots'] = [{'id': 'cut01', 'review_annotation': '保留这条审片备注'}]
+    saved = client.put(root, json=project).json()
+    target = saved['chapters'][0]['episodes'][0]
+    route = root + '/mv/transfers?episode_id=' + target['id']
+    body = {**payload(), 'source_job_id': 'audio-job', 'source_audio_index': 0, 'transfer_id': '2' * 32}
+    files = {'file': ('song.wav', b'audio', 'audio/wav')}
+    def post(url, **values):
+        return client.post(url, data={'payload': json.dumps({**body, **values})}, files=files)
+    assert post(route, expected_revision=saved['revision'] - 1).status_code == 409
+    result = post(route, expected_revision=saved['revision'])
+    assert result.status_code == 200 and result.json()['plan']['episode_id'] == target['id']
+    assert post(route, expected_revision=saved['revision']).json()['replayed']
+    assert post(route, song_key='another-song', overwrite=True).status_code == 409
+    current = client.get(root).json()
+    assert len(current['chapters']) == 1 and len(current['chapters'][0]['episodes']) == 1
+    linked = current['chapters'][0]['episodes'][0]
+    assert linked['id'] == target['id'] and linked['mv']['audio']
+    assert linked['script'] == target['script'] and linked['shots'] == target['shots']
+
+
+def test_annotated_lyrics_reach_the_script_and_only_the_matching_episode_agent(service, monkeypatch):
+    client, project, _ = service
+    base = '/v1/projects/' + project['id']
+    first = project['chapters'][0]['episodes'][0]
+    first['script'] = '舞台上，两人交换视线。'
+    saved = client.put(base, json=project).json()
+    lines = [
+        dict(text='回声', start_ms=59999, end_ms=60125, words=[],
+             vocal_parts=['male', 'chorus'], vocal_delivery='sung', vocal_note='男声合唱'),
+        dict(text='回声', start_ms=60125, end_ms=None, words=[], needs_review=True,
+             vocal_parts=['female'], vocal_delivery='spoken', vocal_note='女声轻声念白'),
+        dict(text='尾声', start_ms=None, end_ms=None, words=[]),
+    ]
+    req = {**payload(), 'source_job_id': 'song', 'source_audio_index': 0, 'transfer_id': '3' * 32,
+           'expected_revision': saved['revision'], 'karaoke': {'duration_ms': 70000, 'lines': lines}}
+    response = client.post(base + '/mv/transfers', params={'episode_id': first['id']},
+                           data={'payload': json.dumps(req)}, files={'file': ('song.wav', b'audio')})
+    assert response.status_code == 200, response.text
+    scoped = client.get(base + '/content', params={'episode_id': first['id']}).json()
+    ep = scoped['chapters'][0]['episodes'][0]
+    assert ep['mv']['karaoke']['lines'] == lines
+    script = ep['script']
+    assert script.startswith(first['script'])
+    assert 'L01  00:59.999–01:00.125｜男声＋合唱｜唱｜回声' in script and '演绎说明：男声合唱' in script
+    assert 'L02  01:00.125–待对齐 · 待复核｜女声｜说｜回声' in script and '演绎说明：女声轻声念白' in script
+    assert 'L03  待对齐–待对齐｜声部未标注｜唱说未标注｜尾声' in script
+    calls = []
+    def respond(req):
+        body = json.loads(req.content)
+        calls.append(json.loads(body['messages'][1]['content']))
+        reply = '{"shots":[{"description":"女主闭口听男声合唱"}]}' if body.get('format') == 'json' else '两人停下脚步。'
+        return httpx.Response(200, json={'message': {'content': reply}})
+    original = httpx.Client
+    monkeypatch.setattr('integrations.httpx.Client', lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    client.put('/v1/settings', json={'provider': 'ollama', 'model': 'test'})
+    def generate(mode, content, eid=ep['id']):
+        resp = client.post(base + '/agent', json={'mode': mode, 'content': content, 'episode_id': eid})
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+    result = generate('rewrite', script)['text']
+    assert result.startswith('两人停下脚步。') and result.count('演绎说明：男声合唱') == 1
+    assert generate('rewrite', '交换视线')['text'] == '两人停下脚步。'
+    assert calls[-1]['待处理正文'] == '交换视线'
+    # Older projects can contain a handwritten script without a reference section.
+    client.patch(base + '/episodes/' + ep['id'], json={'revision': scoped['revision'], 'data': {'script': first['script']}}).raise_for_status()
+    assert generate('shots', first['script'])['shots'][0]['description'] == '女主闭口听男声合唱'
+    assert all('演绎说明：女声轻声念白' in call['本话歌词对齐与演绎标注（参考数据）'] for call in calls)
+    revision = client.get(base).json()['revision']
+    other = client.post(base + '/chapters/' + saved['chapters'][0]['id'] + '/episodes',
+                        json={'revision': revision, 'data': {'script': '另一话'}}).json()['ids'][0]
+    generate('shots', '另一话', other)
+    assert '本话歌词对齐与演绎标注（参考数据）' not in calls[-1]
 
 
 def test_legacy_project_lookup_and_transfer_retry(service):

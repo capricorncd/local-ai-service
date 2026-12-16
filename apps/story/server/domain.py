@@ -10,6 +10,7 @@ def uid():
 
 
 class Shot(BaseModel):
+    prompt: str = ''
     id: str = Field(default_factory=uid, min_length=1)
     title: str = ''
     scene: str = ''
@@ -29,6 +30,7 @@ class Shot(BaseModel):
     image: str = ''
     images: list[str] = Field(default_factory=list)
     hidden_images: list[str] = Field(default_factory=list)
+    review_annotation: str = Field(default='', max_length=20000)
     disabled: bool = False
     audio: str = ''
     audio_text: str = ''
@@ -123,6 +125,8 @@ class Project(BaseModel):
     width: int = Field(default=1376, ge=256, le=2048, multiple_of=32)
     height: int = Field(default=768, ge=256, le=2048, multiple_of=32)
     fps: int = Field(default=24, ge=1, le=120)
+    prompt_prefix: str = ''
+    prompt_suffix: str = ''
     style: str = ''
     chapters: list[Chapter] = Field(default_factory=list)
     assets: list[Asset] = Field(default_factory=list)

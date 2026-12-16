@@ -5,7 +5,7 @@
 
 [总入口](../../../API.md) · [手机网关指南](MOBILE-API.md)
 
-共 11 个方法 / 路径组合（含注明的内部接口）。
+共 12 个方法 / 路径组合（含注明的内部接口）。
 路径参数见每项参数表；`index` 为从 0 开始的索引。表中未列出的运行期交叉校验见调用指南。
 默认值中的 `<APP_ROOT>` / `<PROJECT_ROOT>` / `<PYTHON>` 为部署相关路径；默认值为 `—` 的可选字段可能由工厂生成或运行时补齐，不能据此发送 null。
 JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状态以行为说明为准，不能仅凭 HTTP 2xx 判定生成成功。
@@ -16,6 +16,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | --- | --- | --- |
 | GET | `/` | 手机页面 HTML；构建未准备时 503，无需 Token。 |
 | GET | `/mobile` | 同根路径，手机页面 HTML；构建未准备时 503。 |
+| GET | `/v1/changes` | 设备 Bearer Token。200 `{projects}`，可据此检查项目列表和内容更新。 |
 | GET | `/v1/projects` | 设备 Bearer Token；200 `{id,name,updated,episodes}` 数组，不包含磁盘目录。 |
 | GET | `/v1/projects/{id}` | 设备 Bearer Token；200 完整 Project。 |
 | GET | `/v1/projects/{id}/history` | 设备 Bearer Token；200 `{id,revision,reason,updated,name}` 历史列表；手机无恢复接口。 |
@@ -41,6 +42,18 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 同根路径，手机页面 HTML；构建未准备时 503。
 
 实现：`apps/story/server/mobile.py` → `page`。
+
+无请求体。
+
+### GET /v1/changes
+
+设备 Bearer Token。200 `{projects}`，可据此检查项目列表和内容更新。
+
+实现：`apps/story/server/mobile.py` → `changes`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `authorization` | header | string | 否 | `""` | — |
 
 无请求体。
 
@@ -313,6 +326,7 @@ JSON `{secret}`；200 `{status}`，批准后包含 token；错误 secret 或过�
 | `image` | string | 否 | `""` | — |
 | `images` | array&lt;string&gt; | 否 | — | — |
 | `hidden_images` | array&lt;string&gt; | 否 | — | — |
+| `review_annotation` | string | 否 | `""` | maxLength=20000 |
 | `disabled` | boolean | 否 | `false` | — |
 | `audio` | string | 否 | `""` | — |
 | `audio_text` | string | 否 | `""` | — |

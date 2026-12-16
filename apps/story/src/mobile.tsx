@@ -4,6 +4,7 @@ import {BookOpen,Clapperboard,Boxes,ArrowLeft,Plus,Smartphone,RefreshCw,Download
 import {Autocomplete,initializeTheme} from '@local-ai/ui';
 import {api,request,setMobileToken,download} from './api';
 import {useProject} from './useProject';
+import {useLiveResource} from './liveData';
 import {type Project,type Shot,type Asset,newEpisode,newShot,newAsset,uid} from './types';
 import {ShotDuration} from './ShotDuration';
 import {ShotPresetField} from './ShotPresetField';
@@ -26,8 +27,16 @@ export function MobileApp(){
  const [ready,setReady]=useState(false),[checking,setChecking]=useState(true),[code,setCode]=useState(scannedCode),[pair,setPair]=useState(storedPair),[deviceName,setDeviceName]=useState('我的手机'),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [projects,setProjects]=useState<{id:string;name:string;episodes:number}[]>([]),[cid,setCid]=useState(''),[eid,setEid]=useState(''),[tab,setTab]=useState<'script'|'shots'|'assets'|'history'>('script');
  const [versions,setVersions]=useState<{id:string;revision:number;reason:string;updated:string}[]>([]),[snapshot,setSnapshot]=useState<Project>();
- const {project:p,edit,load,flush,status,current}=useProject(e=>setError(String(e)));
+ const {project:p,edit,load,flush,status,current,changes}=useProject(e=>setError(String(e)),ready);
+ useLiveResource<typeof projects>(ready&&!p?'/v1/projects':null,changes?.projects,setProjects);
  const episode=p?.chapters.flatMap(c=>c.episodes).find(e=>e.id===eid);
+ useEffect(()=>{
+  if(!p)return;
+  const chapter=p.chapters.find(c=>c.episodes.some(e=>e.id===eid))??p.chapters.find(c=>c.id===cid)??p.chapters[0];
+  const nextEpisode=chapter?.episodes.find(e=>e.id===eid)??chapter?.episodes[0];
+  if(cid!==(chapter?.id??''))setCid(chapter?.id??'');
+  if(eid!==(nextEpisode?.id??''))setEid(nextEpisode?.id??'');
+ },[p,cid,eid]);
  const refresh=async()=>setProjects(await api('/v1/projects'));
  async function act(fn:()=>Promise<unknown>){setBusy(true);setError('');try{await fn();}catch(e){setError(String(e));}finally{setBusy(false);}}
  useEffect(()=>{if(code||pair){setChecking(false);return;}api('/v1/session').then(()=>{setReady(true);return refresh();}).catch(()=>setReady(false)).finally(()=>setChecking(false));},[]);

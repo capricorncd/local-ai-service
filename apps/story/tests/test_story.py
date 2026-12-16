@@ -305,9 +305,10 @@ def test_storyboard_max_edge_setting_and_generation(service, monkeypatch):
         submitted.append(json.loads(req.content));return httpx.Response(202,json={'id':'test','status':'queued'})
     Original=httpx.Client
     monkeypatch.setattr('app.httpx.Client',lambda **kwargs:Original(transport=httpx.MockTransport(handle),**kwargs))
-    for request in [{'kind':'shot','target_id':shot.id},{'kind':'board','target_id':episode.id,'shot_ids':[shot.id]},{'kind':'asset','target_id':asset.id}]:
+    assert c.post(b+'/generate',json={'kind':'board','target_id':episode.id}).status_code==422
+    for request in [{'kind':'shot','target_id':shot.id},{'kind':'asset','target_id':asset.id}]:
         response=c.post(b+'/generate',json=request);assert response.status_code==200,response.text
-    assert [(r['width'],r['height']) for r in submitted]==[(1024,576),(1024,576),(1376,768)]
+    assert [(r['width'],r['height']) for r in submitted]==[(1024,576),(1376,768)]
     assert c.put('/v1/settings',json={'storyboard_max_edge':768}).status_code==200
     assert c.get('/v1/settings').json()['storyboard_max_edge']==768
     assert c.post(b+'/generate',json={'kind':'shot','target_id':shot.id}).status_code==200

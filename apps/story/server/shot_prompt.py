@@ -40,18 +40,19 @@ def ref_label(ref):
     return ref['label'] + '（文字设定，无参考图）'
 
 
-def compile_shot_prompt(project, selected, store, kind='shot', extra=''):
+def compile_shot_prompt(project, selected, store, extra=''):
     assets = {a.id: a for a in project.assets}
     ids = list(dict.fromkeys(aid for shot in selected for aid in shot.asset_ids))
     warnings = []
-    for shot in selected:
-        for match in MENTION.finditer(shot.description):
+    inputs = [project.prompt_prefix, project.prompt_suffix, *(s.prompt for s in selected), *(s.description for s in selected)]
+    for value in inputs:
+        for match in MENTION.finditer(value):
             if match[2] not in assets:
                 raise HTTPException(422, f'引用的素材不存在：{match[1]}，请重新选择 @素材')
             if match[2] not in ids:
                 ids.append(match[2])
         for asset in sorted(project.assets, key=lambda a: len(a.name), reverse=True):
-            if '@' + asset.name in shot.description and asset.id not in ids:
+            if asset.name and '@' + asset.name in value and asset.id not in ids:
                 ids.append(asset.id)
     if any(aid not in assets for aid in ids):
         raise HTTPException(422, '镜头包含失效素材引用，请移除或重新选择')
@@ -105,7 +106,7 @@ def compile_shot_prompt(project, selected, store, kind='shot', extra=''):
         for key, label in placeholders.items():
             value = value.replace(key, label)
         return value
-    lines = ['【生成目标】' + (f'连续故事板，共 {len(selected)} 格，按指定镜头顺序排列。' if kind == 'board' else '生成一张单镜头叙事画面。')]
+    lines = ['【生成目标】生成一张单镜头叙事画面。']
     lines += ['以【本镜画面与动作】中的人物、姿态、空间关系和道具归属为准。参考图只提供指定素材的外观，不复制设定板排版、白底、多视图或参考场景中的人物站位。', '同一角色的多视图只对应一个人；不同参考图中的角色保持独立身份，不混合脸、发型或服装。人物站位和动作不得被参考图的默认姿势替代。']
     if project.style.strip():
         lines.append('【全局画面风格】' + project.style.strip())
@@ -117,6 +118,8 @@ def compile_shot_prompt(project, selected, store, kind='shot', extra=''):
         if not shot.scene.strip():
             warnings.append(f'{shot.title}：场景题头未填写，输入框中的示例占位文字不会发送给 AI。')
         lines.append(expand(shot.description))
+        if shot.prompt.strip():
+            lines.append(expand(shot.prompt.strip()))
         if shot.camera_move.strip():
             lines.append('运镜意图（静帧不表现运动过程）：' + shot.camera_move)
         present = [ref for ref in references if ref['role'] == '角色' and (ref['id'] in shot.asset_ids or ref['id'] in [m[2] for m in MENTION.finditer(shot.description)])]
@@ -124,7 +127,7 @@ def compile_shot_prompt(project, selected, store, kind='shot', extra=''):
             lines.append('本镜角色核对：' + '；'.join(labels[ref['id']] for ref in present) + '。按正文逐一安排，避免漏人、身份融合或互相完全遮挡；明确画外角色除外。')
     lines.append('【参考素材映射 · 以下仅限素材外观】')
     for ref in references:
-        scope = {'角色': '只参考此人的身份、脸、发型、体型与服装；动作、所持道具及位置由本镜正文决定。', '背景人物': '仅用于背景群演外观；不作为主要角色，也不要求整张设定板的人数或并排站姿。', '场景': '仅参考空间结构、材质和环境；按本镜要求重新构图，可改变观察方向，不复制参考图中的角色和个人物品。', '道具': '仅参考该物品的形状、材质、颜色；持有者、数量与位置以本镜正文为准。'}[ref['role']]
+        scope = {'其他素材': '仅参考所述素材。', '角色': '只参考此人的身份、脸、发型、体型与服装；动作、所持道具及位置由本镜正文决定。', '背景人物': '仅用于背景群演外观；不作为主要角色，也不要求整张设定板的人数或并排站姿。', '场景': '仅参考空间结构、材质和环境；按本镜要求重新构图，可改变观察方向，不复制参考图中的角色和个人物品。', '道具': '仅参考该物品的形状、材质、颜色；持有者、数量与位置以本镜正文为准。'}[ref['role']]
         lines.append(labels[ref['id']] + '｜用途：' + ref['role'] + '。' + scope)
         if ref['description']:
             lines.append('外观：' + ref['description'])
@@ -134,7 +137,7 @@ def compile_shot_prompt(project, selected, store, kind='shot', extra=''):
         lines.append('【本次补充要求】' + extra.strip())
     lines.append('【最终核对】按本镜正文安排每个角色与道具，保留关键站位和遮挡关系；除明确要求外，不输出设定板、人物三视图、标签、水印或字幕。')
     mode = 'multi' if number > 1 else 'fidelity' if number else 'text'
-    prompt = '\n'.join(lines)
+    prompt = '\n'.join(filter(None, [expand(project.prompt_prefix.strip()), *lines, expand(project.prompt_suffix.strip())]))
     if len(prompt) > 20000:
         warnings.append('提示词超过图片接口 20000 字符限制，请精简外观描述或在预览中缩短后提交。')
     return {'prompt': prompt, 'mode': mode, 'prefix': PREFIXES[mode], 'references': references, 'warnings': list(dict.fromkeys(warnings))}

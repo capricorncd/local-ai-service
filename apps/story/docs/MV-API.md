@@ -8,6 +8,8 @@
 
 接口沿用剧本服务 Bearer 认证，默认地址 `http://127.0.0.1:19878`，Token 来自仓库 `data/story/api-token`。
 
+有逐行对齐数据时，发送会把「歌词对齐与演绎标注」写入剧本，按原曲时间保留歌词、声部、唱／说和演绎说明。首次关联已有正文的分集时将标注追加在正文之后。已有 MV 的剧本优化和拆镜也会读取该话上次发送的 Karaoke 资料。
+
 ## 音频 APP 发送与覆盖版本
 
 音频服务提供 `GET /v1/music/jobs/{job_id}/songs/{index}/story` 预检：返回 `{projects,plans,karaoke_ready,title}`。歌曲必须成功完成且本地音频存在。旧音乐库导入沿用原有 `source_key` 关联 MV 计划。本地文件导入和生成的歌曲使用 `source=audio`、任务 ID 与音轨序号关联。

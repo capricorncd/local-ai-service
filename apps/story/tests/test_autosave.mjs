@@ -11,6 +11,8 @@ new Function('require','exports',compiled)(name=>{
  if(name==='react')return {useState:value=>[value,()=>{}],useRef:value=>({current:value}),useEffect(){}};
  if(name.includes('core'))return {isTauri:()=>false};
  if(name.includes('window'))return {};
+ if(name==='./assetReferences')return {syncAssetReferences(){}};
+ if(name==='./liveData')return {useStoryChanges(){},useLiveResource(){}};
  if(name==='./api')return {api:async(path,options)=>{const value=JSON.parse(options.body);requests.push(value);if(responseHook){const hook=responseHook;responseHook=null;await hook();}return {...value,revision:value.revision+1,updated:'saved'};}};
  throw Error(name);
 },exports);

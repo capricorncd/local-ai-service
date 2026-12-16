@@ -1,13 +1,14 @@
 export type CharacterSkill={id:string;name:string;description:string;video_prompt:string;rating:number};
-export type Shot={id:string;title:string;scene:string;description:string;duration:number;shot_size:string;angle:string;camera_move:string;lighting:string;speaker:string;dialogue:string;delivery:string;emotion:string;sound:string;subtitle:string;asset_ids:string[];image:string;images?:string[];hidden_images?:string[];disabled:boolean;audio:string;audio_text:string;audio_duration:number};
+export type Shot={prompt?:string;id:string;title:string;scene:string;description:string;duration:number;shot_size:string;angle:string;camera_move:string;lighting:string;speaker:string;dialogue:string;delivery:string;emotion:string;sound:string;subtitle:string;asset_ids:string[];image:string;images?:string[];hidden_images?:string[];review_annotation?:string;disabled:boolean;audio:string;audio_text:string;audio_duration:number};
 export type MVStatus='pending'|'in_progress'|'needs_review'|'completed'|'failed';
 export type MVStep={status:MVStatus;actor:string;note:string;updated_at:string};
-export type KaraokeLine={text:string;start_ms:number|null;end_ms:number|null;needs_review?:boolean;vocal_parts?:string[];vocal_delivery?:string|null};
+export type KaraokeWord={text:string;start_ms:number|null;end_ms:number|null;needs_review?:boolean};
+export type KaraokeLine={text:string;start_ms:number|null;end_ms:number|null;words?:KaraokeWord[];needs_review?:boolean;vocal_parts?:string[];vocal_delivery?:string|null;vocal_note?:string};
 export type MVPlan={source:'library'|'audio';audio?:string;karaoke?:{duration_ms:number;review_count?:number;lines:KaraokeLine[]}|null;import_version?:number;song_key:string;song_title:string;lyrics:string;style_prompt:string;duration_ms:number;instrumental:boolean;steps:Record<string,MVStep>};
 export type Episode={id:string;title:string;kind:'episode'|'special';script:string;shots:Shot[];mv?:MVPlan|null};
 export type Chapter={id:string;title:string;episodes:Episode[]};
 export type Asset={id:string;name:string;kind:'character'|'scene'|'prop'|'other';deprecated?:boolean;tags?:string[];skills?:CharacterSkill[];rating?:number;description:string;gender:string;body:string;form:string;clothing:string;constraints:string;image:string;voice:string;voice_description:string;voice_preset:string;voice_reference_text:string;generation_prompt:string};
-export type Project={format:'local-ai-story';version:1;id:string;name:string;revision:number;updated:string;width:number;height:number;fps:number;style:string;chapters:Chapter[];assets:Asset[]};
+export type Project={prompt_prefix?:string;prompt_suffix?:string;format:'local-ai-story';version:1;id:string;name:string;revision:number;updated:string;width:number;height:number;fps:number;style:string;chapters:Chapter[];assets:Asset[]};
 export type Settings={project_directory:string;provider:'ollama'|'openai';agent_url:string;model:string;api_key:string;image_url:string;image_token:string;storyboard_max_edge:number;steps:number;cfg:number;audio_url:string;audio_token:string;tts_model:'qwen3-tts'|'breeze-tts2';tts_speaker:string;tts_language:string};
 export type Job={id:string;kind:'asset'|'shot'|'board'|'speech';target_id:string;status:string;path:string;progress?:number;error?:string;sync_error?:string;previous_image?:string;created_at?:number;prompt:string;text?:string;duration?:number;warnings?:string[]};
 export const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');

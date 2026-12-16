@@ -29,14 +29,14 @@ async function pressSpace(target,options={}){
  return event.defaultPrevented;
 }
 const out=new URL('./.storyboard-player-test.mjs',import.meta.url);
-await build({entryPoints:['apps/story/src/StoryboardPlayer.tsx'],outfile:out.pathname.replace(/^\/([A-Za-z]:)/,'$1'),bundle:true,format:'esm',platform:'node',packages:'external',jsx:'automatic',loader:{'.css':'empty'},plugins:[{name:'stubs',setup(b){b.onResolve({filter:/^\.\/components$/},()=>({path:'components',namespace:'stub'}));b.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},args=>({contents:args.path==='api'?'export const request=(...args)=>globalThis.__request(...args);':'import React from "react";export const Modal=({children,title})=><div role="dialog" aria-label={title}>{children}</div>;',loader:'jsx',resolveDir:process.cwd()}));}}]});
+await build({entryPoints:['apps/story/src/StoryboardPlayer.tsx'],outfile:out.pathname.replace(/^\/([A-Za-z]:)/,'$1'),bundle:true,format:'esm',platform:'node',packages:'external',jsx:'automatic',loader:{'.css':'empty'},plugins:[{name:'stubs',setup(b){b.onResolve({filter:/^\.\/components$/},()=>({path:'components',namespace:'stub'}));b.onResolve({filter:/^\.\/api$/},()=>({path:'api',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},args=>({contents:args.path==='api'?'export const request=(...args)=>globalThis.__request(...args);':'import React from "react";export const MentionPreview=({asset})=><div role="tooltip">{asset.name}</div>;export const Modal=({children,title})=><div role="dialog" aria-label={title}>{children}</div>;',loader:'jsx',resolveDir:process.cwd()}));}}]});
 const helper=new URL('./.storyboard-time-test.mjs',import.meta.url);
 await build({entryPoints:['apps/story/src/storyboardPlayback.ts'],outfile:helper.pathname.replace(/^\/([A-Za-z]:)/,'$1'),bundle:true,format:'esm',platform:'node'});
 try{
  const{StoryboardPlayer}=await import(out.href);const{storyboardTimeline,shotAtTime,storyboardImage,lyricAtTime,shotFrameDuration,shotScrollLeft}=await import(helper.href);
  assert.equal(shotFrameDuration(56/24,24),'2.08');assert.equal(shotFrameDuration(64/24,24),'2.16');assert.equal(shotFrameDuration(4.875,24),'4.21');assert.equal(shotFrameDuration(1.5,30),'1.15');assert.equal(shotFrameDuration(23.999999/24,24),'1.00');assert.equal(shotFrameDuration(NaN,24),'0.00');
  assert.equal(shotScrollLeft(0,200,20,100),undefined);assert.equal(shotScrollLeft(0,200,300,100),250);assert.equal(shotScrollLeft(250,200,0,100),0);
- const shots=[{id:'one',title:'眼睛',description:'抬眼看向窗外。',duration:3.5,image:'one.png',shot_size:'特写',angle:'平视',camera_move:'移焦'},{id:'two',title:'电话',description:'放下手里的电话。',duration:4,image:'two.png',shot_size:'近景',angle:'俯视',camera_move:'推近'}];
+ const shots=[{id:'one',prompt:'@[歌手](asset:role) 抬眼',title:'眼睛',description:'抬眼看向窗外。',duration:3.5,image:'one.png',shot_size:'特写',angle:'平视',camera_move:'移焦'},{id:'two',title:'电话',description:'放下手里的电话。',duration:4,image:'two.png',shot_size:'近景',angle:'俯视',camera_move:'推近'}];
  const plan={song_title:'测试',duration_ms:7500,audio:'song.wav',karaoke:{lines:[{text:'一句',start_ms:500,end_ms:2000},{text:'二句',start_ms:3500,end_ms:5000},{text:'未对齐',start_ms:null,end_ms:null}]}};
  const timeline=storyboardTimeline(shots);assert.equal(timeline.at(-1).end,7.5);assert.equal(shotAtTime(timeline,3.499).shot.id,'one');assert.equal(shotAtTime(timeline,3.5).shot.id,'two');assert.equal(shotAtTime(timeline,9).shot.id,'two');
  const disabled=storyboardTimeline([{...shots[0],disabled:true},shots[1]]);assert.equal(disabled[1].start,3.5);assert.equal(storyboardImage(disabled[0].shot),'');assert.equal(storyboardImage({...shots[0],hidden_images:['one.png'],images:['two.png']}),'two.png');assert.equal(lyricAtTime(plan,3.5),'二句');assert.equal(lyricAtTime(plan,5),'');
@@ -45,7 +45,16 @@ try{
  assert.equal(shotAtTime(fractional,32.708333).shot.id,'two','clicking shot 9 must survive audio timestamp truncation');
  assert.equal(shotAtTime(fractional,32.707).shot.id,'one','do not move a genuinely earlier playback time across the cut');
  const root=createRoot(document.querySelector('#root'));const settle=async()=>act(async()=>{await new Promise(r=>setTimeout(r,15));});
- await act(()=>root.render(React.createElement(StoryboardPlayer,{pid:'p',title:'测试',plan,shots,width:1376,height:768,fps:24,onClose(){}})));await settle();
+ await act(()=>root.render(React.createElement(StoryboardPlayer,{pid:'p',assets:[{id:'role',name:'歌手'}],prompt_prefix:'暖光',prompt_suffix:'浅景深',title:'测试',plan,shots,width:1376,height:768,fps:24,cursor:{current:null},onAnnotate(){},saveStatus:'已保存'})));await settle();
+ assert(!document.querySelector('audio').controls);
+ const mention=document.querySelector('.review-note-panel .inline-asset');
+ assert.equal(mention.textContent,'@歌手');
+ assert.match(mention.parentElement.textContent,/暖光\n@歌手 抬眼\n浅景深/);
+ await act(()=>mention.focus());
+ assert.equal(document.querySelector('[role=tooltip]').textContent,'歌手');
+ await act(()=>mention.blur());
+ assert.equal(document.querySelector('.sb-note'),null);
+ assert.equal(await pressSpace(document.querySelector('textarea')),false,'typing spaces must not toggle playback');
  const details=()=>Array.from(document.querySelector('.sb-shot-details').children,node=>node.textContent);
  assert.deepEqual(details(),['特写 · 平视 · 移焦','抬眼看向窗外。']);
  assert.deepEqual([...document.querySelectorAll('.sb-shot-duration')].map(e=>e.textContent),['时长：3.12','时长：4.00']);assert.equal(scrolls.length,0);
@@ -69,8 +78,8 @@ try{
  await act(()=>root.unmount());assert(pauseCount>before);assert.equal(revoked.length,created.length);
  assert.equal(await pressSpace(document.body),false);
  const silentRoot=createRoot(document.querySelector('#root'));
- await act(()=>silentRoot.render(React.createElement(StoryboardPlayer,{pid:'p',title:'测试',plan:{...plan,audio:''},shots,width:1376,height:768,onClose(){}})));
- const dialog=document.querySelector('[role="dialog"]'),playButton=dialog.querySelector('.primary');
+ await act(()=>silentRoot.render(React.createElement(StoryboardPlayer,{pid:'p',assets:[{id:'role',name:'歌手'}],prompt_prefix:'暖光',prompt_suffix:'浅景深',title:'测试',plan:{...plan,audio:''},shots,width:1376,height:768,cursor:{current:null},onAnnotate(){},saveStatus:'已保存'})));
+ const dialog=document.querySelector('.storyboard-player'),playButton=dialog.querySelector('.primary');
  await pressSpace(dialog);assert.equal(playButton.textContent,'暂停');
  await pressSpace(playButton);assert.equal(playButton.textContent,'播放');
  await act(()=>silentRoot.unmount());

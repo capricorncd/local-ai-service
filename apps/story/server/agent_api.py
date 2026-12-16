@@ -31,7 +31,7 @@ class Transaction(BaseModel):
 def mutate(project, op):
     models={'chapter':Chapter,'episode':Episode,'shot':Shot,'asset':Asset,'project':Project}
     if op.entity=='project':
-        if op.action!='update' or set(op.data)-{'name','width','height','fps','style'}: raise HTTPException(422,'项目局部更新仅支持 name、width、height、fps、style')
+        if op.action!='update' or set(op.data)-{'name','width','height','fps','style','prompt_prefix','prompt_suffix'}: raise HTTPException(422,'项目局部更新仅支持 name、width、height、fps、style、prompt_prefix、prompt_suffix')
         for k,v in op.data.items(): setattr(project,k,v)
         return project.id
     collections={'chapter':[project.chapters],'episode':[c.episodes for c in project.chapters], 'shot':[e.shots for c in project.chapters for e in c.episodes], 'asset':[project.assets]}

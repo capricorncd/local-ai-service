@@ -35,6 +35,7 @@ pair.url 形如 `http://192.168.1.10:19879/mobile#pair=一次性code`。expires 
 | 方法与路径 | 成功响应 |
 | --- | --- |
 | GET `/v1/session` | `{id,name}` |
+| GET `/v1/changes` | `{projects}`，项目列表或内容提交后的变更计数 |
 | GET `/v1/projects` | `{id,name,updated,episodes}` 数组 |
 | GET `/v1/projects/{id}` | 完整 Project |
 | PUT `/v1/projects/{id}` | 完整 Project 和当前 revision，返回新 Project，保存历史 |

@@ -12,10 +12,10 @@ import './ScriptEditor.css';
 
 export type ScriptSelection={text:string;replace:(text:string)=>string};
 export type ScriptEditorHandle={getSelection:()=>ScriptSelection|undefined};
-type Props={heading?:ReactNode;actions?:ReactNode;value:string;onChange:(value:string)=>void;onSelection:(range:{start:number;end:number})=>void};
+type Props={heading?:ReactNode;actions?:ReactNode;preferredSource?:boolean;onModeChange?:(source:boolean)=>void;value:string;onChange:(value:string)=>void;onSelection:(range:{start:number;end:number})=>void};
 export const ScriptEditor=forwardRef<ScriptEditorHandle,Props>(function ScriptEditor(props,ref){
  const host=useRef<HTMLDivElement>(null),crepe=useRef<Crepe|null>(null),latest=useRef(props),emitted=useRef(props.value),syncing=useRef(false);
- const [source,setSource]=useState(false),[error,setError]=useState(''),[ready,setReady]=useState(false);
+ const [source,setSource]=useState(props.preferredSource??false),[error,setError]=useState(''),[ready,setReady]=useState(false);
  const sourceRange=useRef({start:0,end:0});latest.current=props;
  useImperativeHandle(ref,()=>({getSelection(){
   if(source){const {start,end}=sourceRange.current;const text=latest.current.value;return end>start?{text:text.slice(start,end),replace:(replacement:string)=>text.slice(0,start)+replacement+text.slice(end)}:undefined;}
@@ -54,6 +54,6 @@ export const ScriptEditor=forwardRef<ScriptEditorHandle,Props>(function ScriptEd
   try{crepe.current.editor.action(replaceAll(props.value));emitted.current=props.value;latest.current.onSelection({start:0,end:0});}
   finally{syncing.current=false;}
  },[props.value,source,ready]);
- function mode(next:boolean){sourceRange.current={start:0,end:0};props.onSelection(sourceRange.current);setSource(next);}
+ function mode(next:boolean){sourceRange.current={start:0,end:0};props.onSelection(sourceRange.current);setSource(next);props.onModeChange?.(next);}
  return <div className="story-script-editor"><div className="script-header">{props.heading&&<span className="script-heading">{props.heading}</span>}<div className="script-header-actions"><div className="script-mode" role="group" aria-label="正文编辑模式"><button type="button" aria-label="可视化编辑" title="可视化编辑" aria-pressed={!source} onClick={()=>mode(false)}><FilePenLine size="1.0625rem"/></button><button type="button" aria-label="Markdown 源码" title="Markdown 源码" aria-pressed={source} onClick={()=>mode(true)}><Code2 size="1.0625rem"/></button></div>{props.actions}</div></div>{error&&<p className="editor-error">可视化编辑器加载失败，已切换源码：{error}</p>}{source?<textarea aria-label="Markdown 剧本源码" className="script-editor script-source" value={props.value} onChange={e=>props.onChange(e.target.value)} onSelect={e=>{sourceRange.current={start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd};props.onSelection(sourceRange.current);}}/>:<><div ref={host} className="script-rich"/>{!ready&&<p className="editor-loading">正在加载编辑器…</p>}</>}</div>;
 });

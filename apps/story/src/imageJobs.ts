@@ -1,6 +1,6 @@
 import type {Job,Project} from './types';
 export const isImagePending=(job?:Job)=>!!job&&['queued','running'].includes(job.status);
-export const latestImageJob=(jobs:Job[],kind:'shot'|'board',id:string)=>jobs.find(j=>j.kind===kind&&j.target_id===id);
+export const latestImageJob=(jobs:Job[],kind:'shot',id:string)=>jobs.find(j=>j.kind===kind&&j.target_id===id);
 export function applyFinishedShot(project:Project,job:Job,jobs:Job[]){
  if(job.kind!=='shot'||job.status!=='completed'||!job.path||latestImageJob(jobs,'shot',job.target_id)?.id!==job.id)return false;
  const shot=project.chapters.flatMap(c=>c.episodes).flatMap(e=>e.shots).find(s=>s.id===job.target_id);

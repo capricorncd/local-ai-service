@@ -9,3 +9,4 @@
 .mv-preview-actions{display:flex;gap:.75rem;align-items:center;margin:.75rem 0;flex-wrap:wrap}
 
 .mv-vocal-label{display:inline-block;margin:.125rem .25rem .125rem 0;padding:.125rem .375rem;border-radius:.25rem;background:var(--ui-accent-soft);font-size:.75rem;white-space:nowrap}
+.mv-vocal-note{white-space:pre-wrap;overflow-wrap:anywhere}

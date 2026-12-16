@@ -36,6 +36,9 @@ class Store:
             db.execute('PRAGMA journal_mode=WAL')
             db.execute('CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, directory TEXT UNIQUE NOT NULL, document TEXT, name_key TEXT UNIQUE)')
             db.execute('CREATE TABLE IF NOT EXISTS history (project_id TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY(project_id, revision))')
+            db.execute('CREATE TABLE IF NOT EXISTS story_changes (id INTEGER PRIMARY KEY, projects INTEGER NOT NULL, reviews INTEGER NOT NULL)')
+            db.execute('INSERT OR IGNORE INTO story_changes VALUES (1,0,0)')
+            self.track_changes(db, 'projects', 'projects')
             registry = self.home / 'projects.json'
             if registry.exists():
                 for id, directory in json.loads(registry.read_text('utf-8')).items():
@@ -49,6 +52,20 @@ class Store:
 
     def connect(self):
         return sqlite3.connect(self.database, timeout=30)
+
+    @staticmethod
+    def track_changes(db, table, counter):
+        # Only schema constants are used for table and column names.
+        for action in ('INSERT', 'UPDATE', 'DELETE'):
+            db.execute(f'''CREATE TRIGGER IF NOT EXISTS story_track_{table}_{action}
+                AFTER {action} ON {table} BEGIN
+                    UPDATE story_changes SET {counter}={counter}+1 WHERE id=1;
+                END''')
+
+    def change_counts(self):
+        with closing(self.connect()) as db:
+            projects, reviews = db.execute('SELECT projects,reviews FROM story_changes WHERE id=1').fetchone()
+        return {'projects': projects, 'reviews': reviews}
 
     @property
     def roots(self):

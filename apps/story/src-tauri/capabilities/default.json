@@ -9,6 +9,6 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "core:window:allow-destroy",
-    "core:window:allow-maximize"
+    "core:window:allow-set-fullscreen"
   ]
 }

@@ -1,15 +1,21 @@
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {save,open} from '@tauri-apps/plugin-dialog';
 let connection:{base:string;token:string}|undefined;
-export async function request(path:string,init?:RequestInit){
+async function getConnection(){
   if(!connection)connection=isTauri()?await invoke('connection'):{base:'http://127.0.0.1:19878',token:sessionStorage.getItem('story-token')||''};
-  const headers=new Headers(init?.headers);headers.set('Authorization',`Bearer ${connection!.token}`);
+  return connection!;
+}
+export async function apiBase(){return (await getConnection()).base;}
+export async function request(path:string,init?:RequestInit){
+  const {base,token}=await getConnection();
+  const headers=new Headers(init?.headers);headers.set('Authorization',`Bearer ${token}`);
   if(init?.body&&!(init.body instanceof FormData))headers.set('Content-Type','application/json');
   const method=init?.method||'GET';
-  const url=connection!.base+path;
+  const url=base+path;
   let res:Response;
   try{res=await fetch(url,{...init,headers});}
   catch(error){
+    if(init?.signal?.aborted)throw error;
     console.error('[Story API] Network failure', {method,url:url.split('?')[0],error:String(error)});
     throw Error(`无法连接剧本服务：${method} ${url.split('?')[0]}。请检查服务日志 launcher.log。`);
   }

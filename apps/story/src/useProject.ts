@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {isTauri} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {api} from './api';
+import {useStoryChanges,useLiveResource} from './liveData';
 import {Project} from './types';
 
 export function sameProjectContent(a:Project|null,b:Project|null){
@@ -12,10 +13,15 @@ export function sameProjectContent(a:Project|null,b:Project|null){
   return content(a)===content(b);
 }
 
-export function useProject(onError:(e:unknown)=>void){
+export function useProject(onError:(e:unknown)=>void,ready:boolean){
   const [project,setProject]=useState<Project|null>(null), [status,setStatus]=useState('已保存');
   const current=useRef<Project|null>(null),saved=useRef<Project|null>(null),flight=useRef<Promise<void>|null>(null);
+  const changes=useStoryChanges(ready,project?.id);
   const load=(p:Project|null)=>{current.current=p;saved.current=p;setProject(p);setStatus('已保存');};
+  useLiveResource<Project>(project&&status==='已保存'?'/v1/projects/'+project.id:null,changes?.projects,next=>{
+    const before=current.current;
+    if(before?.id===next.id&&next.revision>before.revision&&!flight.current&&sameProjectContent(before,saved.current))load(next);
+  });
   const edit=(fn:(p:Project)=>void)=>{
     if(!current.current)return;
     const next=structuredClone(current.current);fn(next);syncAssetReferences(next,current.current);
@@ -45,19 +51,11 @@ export function useProject(onError:(e:unknown)=>void){
   const flushRef=useRef(flush);flushRef.current=flush;
   useEffect(()=>{if(!project||sameProjectContent(project,saved.current))return;const timer=setTimeout(()=>flushRef.current().catch(onError),900);return()=>clearTimeout(timer);},[project]);
   useEffect(()=>{
-    const timer=setInterval(async()=>{
-      const before=current.current;
-      if(!before||!sameProjectContent(before,saved.current)||flight.current)return;
-      try{const next=await api<Project>('/v1/projects/'+before.id);if(current.current===before&&next.revision>before.revision)load(next);}catch{/* autosave and explicit actions surface connection errors */}
-    },4000);
-    return()=>clearInterval(timer);
-  },[]);
-  useEffect(()=>{
     const unload=(e:BeforeUnloadEvent)=>{if(!sameProjectContent(current.current,saved.current)){e.preventDefault();e.returnValue='';}};
     window.addEventListener('beforeunload',unload);
     let dispose:(()=>void)|undefined;let cancelled=false;
     if(isTauri())getCurrentWindow().onCloseRequested(async e=>{e.preventDefault();try{await flushRef.current();await getCurrentWindow().destroy();}catch(err){onError(err);}}).then(f=>{if(cancelled)f();else dispose=f;});
     return()=>{cancelled=true;dispose?.();window.removeEventListener('beforeunload',unload);};
   },[]);
-  return {project,current,load,edit,flush,status};
+  return {project,current,load,edit,flush,status,changes};
 }

@@ -5,7 +5,7 @@
 
 [总入口](../../../API.md) · [调用指南](API.md)
 
-共 42 个方法 / 路径组合（含注明的内部接口）。
+共 51 个方法 / 路径组合（含注明的内部接口）。
 路径参数见每项参数表；`index` 为从 0 开始的索引。表中未列出的运行期交叉校验见调用指南。
 默认值中的 `<APP_ROOT>` / `<PROJECT_ROOT>` / `<PYTHON>` 为部署相关路径；默认值为 `—` 的可选字段可能由工厂生成或运行时补齐，不能据此发送 null。
 JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状态以行为说明为准，不能仅凭 HTTP 2xx 判定生成成功。
@@ -17,6 +17,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/health` | 200 `{ok:true,app:story}`，无需认证。 |
 | GET | `/v1/agent/models` | 代理当前配置的 Ollama /api/tags 或 OpenAI 兼容 /models，200 `{models:[模型名称]}`；连接失败 502。 |
 | GET | `/v1/audio/voices` | 200 代理音频服务的音色数组；需音频服务 Token，返回字段以音频 voices 接口为准。 |
+| GET | `/v1/changes` | 200 `{projects,reviews,settings,jobs}`。项目与审片计数在数据库提交后变化。设置和任务标记按字符串比较，可用 project_id 指定任务所属剧集。 |
 | GET | `/v1/mobile` | 200 `{enabled,port,error,addresses,pending,devices}`；enabled 表示当前网关启用状态，管理接口仅监听本机。 |
 | GET | `/v1/mv/plans` | 200 `{plans,unavailable_projects?}`；source/song_key 可筛选，进度为人工维护。 |
 | GET | `/v1/projects` | 200 项目摘要数组 `{id,name,directory,updated,episodes}`；不可读项目另含 error。 |
@@ -28,6 +29,11 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/v1/projects/{id}/jobs` | 200 StoryJob 数组，按创建时间倒序；列举本地记录，不主动查询远程结果。 |
 | GET | `/v1/projects/{id}/jobs/{jid}` | 200 StoryJob；非终态时查询远程服务，完成则下载到项目 media；仍需 apply 才写入项目实体。 |
 | GET | `/v1/projects/{id}/media/{name}` | 返回项目媒体文件；name 为 media 下单个文件名，不能传绝对路径。 |
+| GET | `/v1/projects/{pid}/episodes/{eid}/reviews` | 返回当前话的成片审片版本列表，包含 id、名称和创建时间。 |
+| GET | `/v1/projects/{pid}/episodes/{eid}/reviews/{vid}` | 读取指定成片版本的逐镜报告，包含时间、批注和逐镜修订号。 |
+| GET | `/v1/projects/{pid}/episodes/{eid}/reviews/{vid}/video` | 携带播放接口签发的 expires 和 ticket 读取指定 MP4。失效凭证返回 403。 |
+| GET | `/v1/projects/{pid}/episodes/{eid}/storyboard-review` | 读取当前话的分镜审镜报告，可用 revision 读取历史版本。preview=true 同时返回播放器使用的分镜与画幅。 |
+| GET | `/v1/projects/{pid}/episodes/{eid}/storyboard-review/versions` | 返回包含本话分镜的历史 revision 数组，按版本倒序。 |
 | GET | `/v1/settings` | 200 Settings，包含模型提供方、图片/音频服务配置和凭据。 |
 | GET | `/v1/skill` | 200 `{text}`，为实际发送给文字模型的分镜技能文本。 |
 | GET | `/v1/system/fonts` | 200 `{fonts:[字体名称],available}`；非 Windows 返回空列表和 false。 |
@@ -43,8 +49,8 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/projects/{id}/chapters` | 200 `{revision,updated,ids,project}`，新增章/季；Mutation.data 见 Chapter。 |
 | POST | `/v1/projects/{id}/chapters/{chapter}/episodes` | 200 `{revision,updated,ids,project}`，在指定章/季新增话；Mutation.data 见 Episode。 |
 | POST | `/v1/projects/{id}/episodes/{episode}/shots` | 200 `{revision,updated,ids,project}`，在指定话新增镜头；Mutation.data 见 Shot。 |
-| POST | `/v1/projects/{id}/generate` | 提交图片任务，200 StoryJob；kind=asset/shot/board，board 最多 9 镜头。不是完成结果，后续轮询并 apply。 |
-| POST | `/v1/projects/{id}/generation-preview` | 同步编译 shot/board 提示词，200 `{prompt,prefix,references,warnings,mode,revision}`；不生成图、不保存项目，asset 不支持，过期 revision 409。 |
+| POST | `/v1/projects/{id}/generate` | 提交图片任务，200 StoryJob；kind=asset/shot。不是完成结果，后续轮询并 apply。 |
+| POST | `/v1/projects/{id}/generation-preview` | 同步编译 shot 提示词，200 `{prompt,prefix,references,warnings,mode,revision}`；不生成图、不保存项目，asset 不支持，过期 revision 409。 |
 | POST | `/v1/projects/{id}/history/{version}/restore` | JSON `{revision}` 为当前 revision；200 新 Project，恢复旧内容并创建新版本；版本冲突 409。 |
 | POST | `/v1/projects/{id}/jobs/{jid}/apply` | JSON `{revision}`；200 新 Project；任务须完成。asset/shot 图片写回目标；speech 校验对白及 speaker；board 总览图不能 apply，返回 422；版本/内容冲突 409。 |
 | POST | `/v1/projects/{id}/jobs/{jid}/cancel` | 无请求体；向图片/音频服务取消并返回 StoryJob，终态原样返回。 |
@@ -53,8 +59,11 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/projects/{id}/mv/transfers` | multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan}`，幂等重试追加 replayed=true；完整音源持久化，95 MiB 上限；覆盖须 overwrite 与 expected_revision。 |
 | POST | `/v1/projects/{id}/speech` | 200 StoryJob；仅合成指定镜头 dialogue，revision 冲突 409；不自动覆盖分镜音频。 |
 | POST | `/v1/projects/{id}/transactions` | 200 `{revision,updated,ids,project}`；1..200 个 create/update/delete 操作原子提交，一次增版；任一失败全部不生效。 |
+| POST | `/v1/projects/{pid}/episodes/{eid}/reviews/import` | 从本地审片页或成片导入版本，返回版本 ID 和名称数组。重复导入同一版本返回已有 ID。 |
+| POST | `/v1/projects/{pid}/episodes/{eid}/reviews/{vid}/playback` | 返回该版本播放地址所需的限时 query。 |
 | PUT | `/v1/mobile` | 保存并启停网关，200 网关状态；enabled=true 才启用独立局域网服务。 |
 | PUT | `/v1/projects/{id}` | 整体保存完整 Project，返回新 Project；必须回传最新 revision，冲突 409。外部 Agent 优先局部 PATCH/事务。 |
+| PUT | `/v1/projects/{pid}/episodes/{eid}/reviews/{vid}/shots/{number}/annotation` | 使用镜头的 revision 保存批注。成功返回 annotation、revision、updated。并发修改返回 409。 |
 | PUT | `/v1/settings` | 整体保存 Settings，200 `{ok:true}`；服务 URL、项目目录会校验，错误 422。 |
 
 ## 请求与响应
@@ -87,6 +96,19 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
+| `authorization` | header | string | 否 | `""` | — |
+
+无请求体。
+
+### GET /v1/changes
+
+200 `{projects,reviews,settings,jobs}`。项目与审片计数在数据库提交后变化。设置和任务标记按字符串比较，可用 project_id 指定任务所属剧集。
+
+实现：`apps/story/server/app.py` → `changes`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `project_id` | query | string | 否 | `""` | — |
 | `authorization` | header | string | 否 | `""` | — |
 
 无请求体。
@@ -237,6 +259,81 @@ ZIP 附件含 Timeline project.json、storyboard.json 与有效媒体；group=tr
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | string | 是 | — | — |
 | `name` | path | string | 是 | — | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+无请求体。
+
+### GET /v1/projects/{pid}/episodes/{eid}/reviews
+
+返回当前话的成片审片版本列表，包含 id、名称和创建时间。
+
+实现：`apps/story/server/reviews.py` → `versions`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+无请求体。
+
+### GET /v1/projects/{pid}/episodes/{eid}/reviews/{vid}
+
+读取指定成片版本的逐镜报告，包含时间、批注和逐镜修订号。
+
+实现：`apps/story/server/reviews.py` → `report`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `vid` | path | string | 是 | — | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+无请求体。
+
+### GET /v1/projects/{pid}/episodes/{eid}/reviews/{vid}/video
+
+携带播放接口签发的 expires 和 ticket 读取指定 MP4。失效凭证返回 403。
+
+实现：`apps/story/server/reviews.py` → `video`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `vid` | path | string | 是 | — | — |
+| `expires` | query | integer | 是 | — | — |
+| `ticket` | query | string | 是 | — | — |
+
+无请求体。
+
+### GET /v1/projects/{pid}/episodes/{eid}/storyboard-review
+
+读取当前话的分镜审镜报告，可用 revision 读取历史版本。preview=true 同时返回播放器使用的分镜与画幅。
+
+实现：`apps/story/server/reviews.py` → `storyboard_report`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `revision` | query | integer / null | 否 | — | — |
+| `preview` | query | boolean | 否 | `false` | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+无请求体。
+
+### GET /v1/projects/{pid}/episodes/{eid}/storyboard-review/versions
+
+返回包含本话分镜的历史 revision 数组，按版本倒序。
+
+实现：`apps/story/server/reviews.py` → `storyboard_versions`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
 | `authorization` | header | string | 否 | `""` | — |
 
 无请求体。
@@ -438,7 +535,7 @@ JSON `{approve}`；200 `{ok:true}`，true 批准，false 拒绝；批准后手�
 
 ### POST /v1/projects/{id}/generate
 
-提交图片任务，200 StoryJob；kind=asset/shot/board，board 最多 9 镜头。不是完成结果，后续轮询并 apply。
+提交图片任务，200 StoryJob；kind=asset/shot。不是完成结果，后续轮询并 apply。
 
 实现：`apps/story/server/app.py` → `generate`。
 
@@ -451,7 +548,7 @@ JSON `{approve}`；200 `{ok:true}`，true 批准，false 拒绝；批准后手�
 
 ### POST /v1/projects/{id}/generation-preview
 
-同步编译 shot/board 提示词，200 `{prompt,prefix,references,warnings,mode,revision}`；不生成图、不保存项目，asset 不支持，过期 revision 409。
+同步编译 shot 提示词，200 `{prompt,prefix,references,warnings,mode,revision}`；不生成图、不保存项目，asset 不支持，过期 revision 409。
 
 实现：`apps/story/server/app.py` → `generation_preview`。
 
@@ -539,6 +636,7 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | string | 是 | — | — |
+| `episode_id` | query | string / null | 否 | — | — |
 | `authorization` | header | string | 否 | `""` | — |
 
 请求体：`multipart/form-data`，必填；[Body_transfer_audio_v1_projects__id__mv_transfers_post](#model-body_transfer_audio_v1_projects__id__mv_transfers_post)。
@@ -569,6 +667,35 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 
 请求体：`application/json`，必填；[Transaction](#model-transaction)。
 
+### POST /v1/projects/{pid}/episodes/{eid}/reviews/import
+
+从本地审片页或成片导入版本，返回版本 ID 和名称数组。重复导入同一版本返回已有 ID。
+
+实现：`apps/story/server/reviews.py` → `ingest`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+请求体：`application/json`，必填；[ImportReview](#model-importreview)。
+
+### POST /v1/projects/{pid}/episodes/{eid}/reviews/{vid}/playback
+
+返回该版本播放地址所需的限时 query。
+
+实现：`apps/story/server/reviews.py` → `playback`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `vid` | path | string | 是 | — | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+无请求体。
+
 ### PUT /v1/mobile
 
 保存并启停网关，200 网关状态；enabled=true 才启用独立局域网服务。
@@ -594,6 +721,22 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 
 请求体：`application/json`，必填；[Project](#model-project)。
 
+### PUT /v1/projects/{pid}/episodes/{eid}/reviews/{vid}/shots/{number}/annotation
+
+使用镜头的 revision 保存批注。成功返回 annotation、revision、updated。并发修改返回 409。
+
+实现：`apps/story/server/reviews.py` → `annotate`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `pid` | path | string | 是 | — | — |
+| `eid` | path | string | 是 | — | — |
+| `vid` | path | string | 是 | — | — |
+| `number` | path | integer | 是 | — | — |
+| `authorization` | header | string | 否 | `""` | — |
+
+请求体：`application/json`，必填；[Annotation](#model-annotation)。
+
 ### PUT /v1/settings
 
 整体保存 Settings，200 `{ok:true}`；服务 URL、项目目录会校验，错误 422。
@@ -616,6 +759,15 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 | `mode` | `"rewrite"`、`"shots"` | 是 | — | — |
 | `content` | string | 是 | — | minLength=1；maxLength=200000 |
 | `instruction` | string | 否 | `""` | maxLength=20000 |
+| `episode_id` | string / null | 否 | — | — |
+
+<a id="model-annotation"></a>
+### Annotation
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `revision` | integer | 是 | — | minimum=0.0 |
+| `annotation` | string | 是 | — | maxLength=20000 |
 
 <a id="model-asset"></a>
 ### Asset
@@ -732,10 +884,9 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 
 | 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
 | --- | --- | --- | --- | --- |
-| `kind` | `"asset"`、`"shot"`、`"board"` | 是 | — | — |
+| `kind` | `"asset"`、`"shot"` | 是 | — | — |
 | `target_id` | string | 是 | — | — |
 | `prompt` | string | 否 | `""` | maxLength=10000 |
-| `shot_ids` | array&lt;string&gt; | 否 | — | maxItems=9 |
 | `prompt_override` | string / null | 否 | — | string: minLength=1；maxLength=20000 |
 | `revision` | integer / null | 否 | — | — |
 
@@ -745,6 +896,14 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 | 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
 | --- | --- | --- | --- | --- |
 | `detail` | array&lt;[ValidationError](#model-validationerror)&gt; | 否 | — | — |
+
+<a id="model-importreview"></a>
+### ImportReview
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `path` | string | 是 | — | minLength=1；maxLength=4096 |
+| `name` | string | 否 | `""` | maxLength=200 |
 
 <a id="model-importsong"></a>
 ### ImportSong
@@ -921,6 +1080,7 @@ multipart payload（AudioTransfer JSON）+ file；200 `{created,overwritten,plan
 | `image` | string | 否 | `""` | — |
 | `images` | array&lt;string&gt; | 否 | — | — |
 | `hidden_images` | array&lt;string&gt; | 否 | — | — |
+| `review_annotation` | string | 否 | `""` | maxLength=20000 |
 | `disabled` | boolean | 否 | `false` | — |
 | `audio` | string | 否 | `""` | — |
 | `audio_text` | string | 否 | `""` | — |

@@ -11,12 +11,13 @@ use std::os::windows::{io::AsRawHandle, process::CommandExt};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Bootstrap { python: String, port: u16 }
-struct Service { child: Option<Child>, job: Option<usize>, home: PathBuf, root: PathBuf, script: PathBuf, bootstrap: Bootstrap, error: Option<String> }
+struct Service { port_file: PathBuf, child: Option<Child>, job: Option<usize>, home: PathBuf, root: PathBuf, script: PathBuf, bootstrap: Bootstrap, error: Option<String> }
 impl Service {
     fn stop(&mut self) {
         #[cfg(windows)]
         if let Some(handle) = self.job.take() { unsafe { windows_sys::Win32::Foundation::CloseHandle(handle as _); } }
         if let Some(mut child) = self.child.take() { let _ = child.kill(); let _ = child.wait(); }
+        let _ = fs::remove_file(&self.port_file);
     }
     fn start(&mut self) -> Result<(), String> {
         self.stop();
@@ -24,6 +25,7 @@ impl Service {
         let log = fs::File::create(self.home.join("launcher.log")).map_err(|e|e.to_string())?;
         let mut command = Command::new(&self.bootstrap.python);
         command.arg(&self.script).arg("--data-dir").arg(&self.home).arg("--port").arg(self.bootstrap.port.to_string())
+            .arg("--desktop-port-file").arg(&self.port_file)
             .env("PYTHONUTF8", "1").env("PYTHONUNBUFFERED", "1").env("LOCAL_AI_ROOT", &self.root).env("LOCAL_AI_DESKTOP", "1").stdin(Stdio::null()).stdout(log.try_clone().map_err(|e|e.to_string())?).stderr(log);
         #[cfg(windows)] command.creation_flags(0x08000000);
         let mut child = command.spawn().map_err(|e| format!("API 服务无法启动，请配置 Python 运行环境：{e}"))?;
@@ -54,8 +56,9 @@ fn connection(state: tauri::State<Mutex<Service>>) -> Result<serde_json::Value, 
             return Err(format!("API 进程已退出 ({code})：{}", fs::read_to_string(s.home.join("launcher.log")).unwrap_or_default()));
         }
     }
+    let port = fs::read_to_string(&s.port_file).ok().and_then(|text| text.trim().parse::<u16>().ok()).ok_or("服务正在初始化")?;
     let token = fs::read_to_string(s.home.join("api-token")).map_err(|_| "服务正在初始化".to_string())?;
-    Ok(serde_json::json!({"base":format!("http://127.0.0.1:{}",s.bootstrap.port),"token":token.trim(),"data_dir":s.home,"desktop_key":fs::read_to_string(s.home.join("desktop-token")).unwrap_or_default().trim()}))
+    Ok(serde_json::json!({"base":format!("http://127.0.0.1:{}",port),"token":token.trim(),"data_dir":s.home,"desktop_key":fs::read_to_string(s.home.join("desktop-token")).unwrap_or_default().trim()}))
 }
 #[tauri::command]
 fn bootstrap(state: tauri::State<Mutex<Service>>) -> Result<Bootstrap, String> { Ok(state.lock().map_err(|e|e.to_string())?.bootstrap.clone()) }
@@ -144,7 +147,7 @@ fn main() {
             let packaged = app.path().resource_dir()?.join("server/run.py");
             let source_script = project.join("server/run.py");
             let script = if source_script.is_file() { source_script } else { packaged };
-            let mut service = Service { child: None, job: None, home, root:project, script, bootstrap, error: None };
+            let mut service = Service { port_file: home.join(format!("desktop-port-{}.txt",std::process::id())), child: None, job: None, home, root:project, script, bootstrap, error: None };
             if let Err(error) = service.start() { service.error = Some(error); }
             app.manage(Mutex::new(service));
             Ok(())

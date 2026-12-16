@@ -259,6 +259,10 @@ class MobileGateway:
                 result.append({'id': id, 'name': p.name, 'updated': p.updated, 'episodes': sum(len(c.episodes) for c in p.chapters)})
             return sorted(result, key=lambda p: p['updated'], reverse=True)
 
+        @app.get('/v1/changes')
+        def changes(device=Depends(self.authenticate)):
+            return {'projects': self.store.change_counts()['projects']}
+
         @app.get('/v1/projects/{id}')
         def project(id: str, device=Depends(self.authenticate)):
             return self.store.load(id)

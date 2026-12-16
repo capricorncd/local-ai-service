@@ -11,6 +11,7 @@
 | 方法与路径 | 内容 |
 | --- | --- |
 | `GET /health` | 无需认证的存活检查 |
+| `GET /v1/changes?project_id=...` | 项目内容、审片、设置和指定项目的任务变更标记。页面可比较上次结果，按需重新读取对应数据。 |
 | `GET /v1/projects` | 已打开的剧、项目 ID、名称和目录 |
 | `GET /v1/projects/{id}` | 整部剧的完整可保存文档，包含 revision |
 | `GET /v1/projects/{id}/content` | 整部剧的章节、剧本、分镜和资产 |
@@ -82,13 +83,13 @@
 
 `POST /v1/import-script`：multipart 的 `file`，支持 .md/.markdown/.txt，UTF-8（含 BOM）或 GB18030。只返回解析章节，不直接改项目。无标题文本保存为单话，正文不删改。
 
-`POST /v1/projects/{id}/agent`：`{mode:"rewrite"或"shots",content:"选区或整话正文",instruction:"用户说明"}`。rewrite 返回 `{text}`，shots 返回校验过的 `{shots}`。这只是提案，调用方检查后通过 PATCH／事务应用。服务每次实际加载内置 Skill，不把“使用 Skill”仅作为界面文案。
+`POST /v1/projects/{id}/agent` 接受 `mode`（`rewrite` 或 `shots`）、`content`（选区或整话正文）、`instruction` 和可选的 `episode_id`。指定 MV 话时，服务向模型提供该话逐行的时间、歌词、声部、唱说方式、补充说明和待复核状态。整话改写保留逐行参照，选区改写仅返回选区的替换内容。rewrite 返回 `{text}`，shots 返回校验过的 `{shots}`，检查提案后通过 PATCH 或事务应用。
 
 ## 生成图片与角色素材
 
 `POST /v1/projects/{id}/media` 上传图片或声音；返回项目相对 `path` 及 `metadata`。图片像素不重编码，不臆造历史图片的原始提示词。PNG 读取 ImageAssetMetadata；缺失时在项目副本中写入 `generation_prompt: null`、`generation_prompt_status: unavailable` 并备份原上传字节。已有不兼容记录会保留并返回 warning。JPEG/WebP 可以保存，但当前不解析或重写其 XMP。
 
-`POST /v1/projects/{id}/generate`：`{kind:"asset"或"shot"或"board",target_id:"资产ID／镜头ID／话ID",prompt:"补充说明",shot_ids:[]}`。board 最多选择 9 镜，生成一张连续多格总览图；它不等于生成九个独立文件。shot 每次产生一张可绑定的效果图。接口调用独立 image 应用，模型和显存由 image 管理。
+`POST /v1/projects/{id}/generate`：`{kind:"asset"或"shot",target_id:"资产ID／镜头ID",prompt:"补充说明"}`。shot 每次产生一张可绑定的效果图。接口调用独立 image 应用，模型和显存由 image 管理。
 
 新生成 PNG 在保存到项目时插入完整实际提示词、参考记录，设定图另存描述和一致性要求。写入前备份，写入后验证像素／颜色／透明通道关键数据摘要与元数据回读。保留已有 ComfyUI prompt/workflow。设定描述来源为用户设计文档，需人工核对成图，不冒称视觉识别结果。
 
@@ -172,9 +173,9 @@ print(response.json()['ids'])
 {"kind":"shot","target_id":"真实分镜ID","prompt":"本次补充要求","revision":12}
 ```
 
-preview 仅支持 shot/board。board 的 target_id 是话 ID，并传 shot_ids 数组（最多 9 项，须有匹配镜头）。响应 `{prompt,prefix,mode,references,warnings,revision}`；references 是实际引用的资产和用途，prefix 是图片服务模式前缀。预览不生成图片、不增加项目 revision。
+preview 仅支持 shot，target_id 为镜头 ID。响应 `{prompt,prefix,mode,references,warnings,revision}`；references 是实际引用的资产和用途，prefix 是图片服务模式前缀。预览不生成图片、不增加项目 revision。
 
-检查 warnings、引用和实际提示词后，向 `/generate` 提交同样参数。可选 prompt_override（1..20000 字符）替换编译后的正文，保留引用计划；仅在 shot/board 生成时使用。可选 revision 不是最新版本时返回 409；项目变化应重新预览。图片服务实际 prompt 上限为 12000 字符，合并后的正文（包括资产描述）仍须满足下游限制，不能仅按剧本请求模型上限判断。
+检查 warnings、引用和实际提示词后，向 `/generate` 提交同样参数。可选 prompt_override（1..20000 字符）替换编译后的正文，保留引用计划；仅在 shot 生成时使用。可选 revision 不是最新版本时返回 409；项目变化应重新预览。图片服务实际 prompt 上限为 12000 字符，合并后的正文（包括资产描述）仍须满足下游限制，不能仅按剧本请求模型上限判断。
 
 asset 生成的 target_id 是资产 ID，以资产描述和约束编译提示词，不支持该预览接口。这些端点生成图片；Timeline 视频采样由导出后的工作流进行。
 
@@ -205,3 +206,25 @@ asset 生成的 target_id 是资产 ID，以资产描述和约束编译提示词
 事务 create/update 的 data 字段见 Chapter/Episode/Shot/Asset。create ID 由服务生成；parent_id 用于 episode 的章或 shot 的话；返回 ids 按操作顺序对应。project 只允许 update name/width/height/fps/style。删除仍被引用的资产返回 409，应同一事务先更新引用再删除；删除通过 transactions，没有单独 DELETE 实体端点。
 
 错误通常为 `{detail: ...}`：401 鉴权失败；404 目标/文件不存在；409 版本/状态冲突；413 过大；422 输入/引用不合法；502 下游网络失败；500 本地处理失败。detail 可能是对象，事务版本冲突含 current_revision。冲突后读取并合并，不能只替换 revision 重交过期完整项目。
+
+## 逐镜审片
+
+分镜图批注通过 `GET /v1/projects/{pid}/episodes/{eid}/storyboard-review` 读取。指定 `?revision=整数` 读取对应项目版本，`/storyboard-review/versions` 列出本话已有分镜的历史版本号。镜头由 `source_shot_id` 标识，返回的 `annotation` 与桌面显示一致。当前项目的 Shot 字段名为 `review_annotation`。
+
+以 `/v1/projects/{pid}/episodes/{eid}/reviews` 为下列请求的前缀，沿用本机 API 的 Bearer 认证。
+
+| 请求 | 用途 |
+| --- | --- |
+| GET 前缀 | 列出本话的审片版本，返回稳定的 `id`、版本名称和导入时间。同名修订版按 ID 区分。 |
+| GET 前缀/{vid} | 读取该版全部镜头和批注。桌面 Markdown、纯文本和剪贴板导出均从这份 JSON 读取。 |
+| PUT 前缀/{vid}/shots/{n}/annotation | 提交 `{"revision":当前镜头批注版本号,"annotation":"意见"}`。空字符串清除，409 表示已被其他人修改，需要重新读取和核对。 |
+| POST 前缀/import | 提交 `{"path":"本机审片 HTML 或 MP4 的绝对路径","name":"可选版本名"}`。多版审片页一次导入各版。 |
+
+读取审片意见时先选定歌曲和版本 ID，再读取该版本。每镜的 `n` 是原镜号（竖屏节选可以从 048 开始），`t`、`e` 是该成片内的起止秒数。`annotation` 是审片人写的批注；`note`、`flags` 是导入时已有的说明。可按非空 `annotation` 筛出用户点名的镜头。匹配到工程时间线时，`source_shot_id` 和 `clip_ids` 可定位要改的镜头。不应从另一版借用 Clip ID。
+
+
+### 分镜提示词与整话审核版本
+
+项目字段 `prompt_prefix`、`prompt_suffix` 和镜头字段 `prompt` 支持 `@[显示名](asset:素材ID)`。逐镜修改沿用项目保存接口。首稿或本轮全部调整完成后，调用一次 `POST /v1/projects/{pid}/episodes/{eid}/storyboard-review/rounds?revision={当前项目revision}`。返回整话版本号 `number` 和本地时间 `stamp`。内容相同的重复提交返回最近一版。
+
+用同一路径的 GET 列出审核版本。`GET /v1/projects/{pid}/episodes/{eid}/storyboard-review?round_number=1&preview=true` 读取该版全部镜头、批注、素材和全局提示词。省略版本参数可读取当前草稿的修改意见。

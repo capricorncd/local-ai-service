@@ -15,7 +15,7 @@ export function storyboardImage(shot:Shot):string{
  if(shot.disabled)return '';
  return [shot.image,...(shot.images||[])].find(path=>!!path&&!shot.hidden_images?.includes(path))||'';
 }
-export function lyricAtTime(plan:MVPlan,seconds:number):string{
+export function lyricAtTime(plan:Pick<MVPlan,'karaoke'>,seconds:number):string{
  const ms=Math.max(0,seconds)*1000;
  return plan.karaoke?.lines.filter(line=>line.start_ms!==null&&line.end_ms!==null&&line.start_ms<=ms&&ms<line.end_ms).map(line=>line.text).join('\n')||'';
 }

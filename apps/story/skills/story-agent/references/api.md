@@ -69,8 +69,8 @@ action 支持 create/update/delete；entity 支持 chapter/episode/shot/asset/pr
 
 1. `POST /v1/projects/{pid}/media` 上传 file，读取返回 path、metadata 和 warning。把 path PATCH 到资产 image／voice 或目标镜头。路径格式为 `media/<真实32位ID>.<扩展名>`，不能填本地绝对路径或编造文件名。上传本身不等于绑定。
 2. 通过 `@[显示名](asset:实际ID)` 在 description 引用，并把该 ID 加入 asset_ids。即使仅作环境参考、未写在正文，也可保留真实场景 asset_ids。
-3. `POST /v1/projects/{pid}/generation-preview`，请求 `{kind:"shot",target_id:镜头ID,revision:当前版本}`。board 需 kind=board、target_id=话ID、shot_ids 最多9个真实镜头ID。检查响应 prompt、references、warnings 和 revision；生图尺寸受应用最大边设置限制。
-4. `POST /v1/projects/{pid}/generate` 使用同样目标与 revision；可传 prompt 作为补充说明，或 prompt_override 使用检查后的完整正文（不重复添加服务模式前缀）。kind=asset 时 target_id 为资产 ID。board 生成一张多格总览，不是多张单镜效果图。
+3. `POST /v1/projects/{pid}/generation-preview`，请求 `{kind:"shot",target_id:镜头ID,revision:当前版本}`。检查响应 prompt、references、warnings 和 revision；生图尺寸受应用最大边设置限制。
+4. `POST /v1/projects/{pid}/generate` 使用同样目标与 revision；可传 prompt 作为补充说明，或 prompt_override 使用检查后的完整正文（不重复添加服务模式前缀）。kind=asset 时 target_id 为资产 ID。
 5. `POST /v1/projects/{pid}/speech` 请求 `{shot_id:镜头ID,revision:当前版本,use_reference:true}`。只朗读 dialogue，speaker 精确匹配角色；参考克隆需要真实 voice 和准确 voice_reference_text。也可 use_reference=false 用预设。
 6. 生成返回任务记录；以实际返回 id 查询 `GET /v1/projects/{pid}/jobs/{jid}`，轮询间隔建议2–5秒。失败报告原因，不无限重试。完成后读取最新项目，再 `POST /jobs/{jid}/apply`，请求 `{revision:当前版本}`，让服务绑定并创建历史；生成完成不等于已应用。取消用 `POST /jobs/{jid}/cancel`。这些路径均带项目前缀。
 7. 配音不自动改变镜头时长；比较 audio_duration，必要时在用户要求范围内调整。对白变化后旧 audio_text 不匹配，旧配音不能当作最新结果。
@@ -91,3 +91,25 @@ PNG 元数据由项目接口按支持范围处理；JPEG/WebP 当前不解析或
 ## 角色技能
 
 Asset 的 `skills` 数组保存角色技能，默认空。每项包含 `id`（稳定ID，新增时可省略由服务生成）、`name`（1–200字）、`description`、`video_prompt`（动画描述）、`rating`（0–5整数，0为未评分）。界面按星级降序展示。通过资产 PATCH 更新整个 skills 数组，修改已有项时保留ID和其他技能；删除后仍可从历史恢复。不同技能ID不得重复。动画描述供视频创作引用，当前不会自动注入所有镜头的生图或视频提示词。
+
+## 逐镜审片
+
+分镜图批注通过 `GET /v1/projects/{pid}/episodes/{eid}/storyboard-review` 读取。指定 `?revision=整数` 读取对应项目版本，`/storyboard-review/versions` 列出本话已有分镜的历史版本号。镜头由 `source_shot_id` 标识，返回的 `annotation` 与桌面显示一致。当前项目的 Shot 字段名为 `review_annotation`。
+
+以 `/v1/projects/{pid}/episodes/{eid}/reviews` 为下列请求的前缀，沿用本机 API 的 Bearer 认证。
+
+| 请求 | 用途 |
+| --- | --- |
+| GET 前缀 | 列出本话的审片版本，返回稳定的 `id`、版本名称和导入时间。同名修订版按 ID 区分。 |
+| GET 前缀/{vid} | 读取该版全部镜头和批注。桌面 Markdown、纯文本和剪贴板导出均从这份 JSON 读取。 |
+| PUT 前缀/{vid}/shots/{n}/annotation | 提交 `{"revision":当前镜头批注版本号,"annotation":"意见"}`。空字符串清除，409 表示已被其他人修改，需要重新读取和核对。 |
+| POST 前缀/import | 提交 `{"path":"本机审片 HTML 或 MP4 的绝对路径","name":"可选版本名"}`。多版审片页一次导入各版。 |
+
+读取审片意见时先选定歌曲和版本 ID，再读取该版本。每镜的 `n` 是原镜号（竖屏节选可以从 048 开始），`t`、`e` 是该成片内的起止秒数。`annotation` 是审片人写的批注；`note`、`flags` 是导入时已有的说明。可按非空 `annotation` 筛出用户点名的镜头。匹配到工程时间线时，`source_shot_id` 和 `clip_ids` 可定位要改的镜头。不应从另一版借用 Clip ID。
+
+### 分镜提示词与整话审核版本
+
+
+项目字段 `prompt_prefix`、`prompt_suffix` 和镜头字段 `prompt` 支持 `@[显示名](asset:素材ID)`。逐镜修改沿用项目保存接口。首稿或本轮全部调整完成后，调用一次 `POST /v1/projects/{pid}/episodes/{eid}/storyboard-review/rounds?revision={当前项目revision}`。返回整话版本号 `number` 和本地时间 `stamp`。内容相同的重复提交返回最近一版。
+
+用同一路径的 GET 列出审核版本。`GET /v1/projects/{pid}/episodes/{eid}/storyboard-review?round_number=1&preview=true` 读取该版全部镜头、批注、素材和全局提示词。省略版本参数可读取当前草稿的修改意见。

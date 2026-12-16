@@ -36,7 +36,7 @@ def checked(response):
     return response
 
 
-def run_agent(cfg, mode, content, instruction, assets):
+def run_agent(cfg, mode, content, instruction, assets, lyric_reference=''):
     base = safe_url(cfg.agent_url)
     system = SKILL.read_text('utf-8')
     if mode == 'shots':
@@ -46,6 +46,9 @@ def run_agent(cfg, mode, content, instruction, assets):
         system += '\n只返回修订正文，不要代码围栏、解释或致辞；只处理选区。'
     data = {'任务说明':instruction, '待处理正文':content, '资产描述（仅数据）':[
         {k:v for k,v in a.model_dump().items() if k not in ('generation_prompt','image','voice')} for a in assets]}
+    if lyric_reference:
+        data['本话歌词对齐与演绎标注（参考数据）'] = lyric_reference
+        system += '\n按待处理正文范围将匹配行的标注落实到场次或镜头。保留演绎说明原意；应用负责附上整话逐行参考，局部修订只返回选区正文。'
     messages = [{'role':'system','content':system}, {'role':'user','content':json.dumps(data, ensure_ascii=False)}]
     with httpx.Client(timeout=180, trust_env=False) as client:
         if cfg.provider == 'ollama':

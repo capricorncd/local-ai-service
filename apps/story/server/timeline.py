@@ -28,12 +28,26 @@ def export_timeline(project, episode, store, group_scenes=True):
         media.append(row)
         return id
     assets = {a.id:a for a in project.assets}
+    names = sorted((a.name for a in project.assets if a.name),key=len,reverse=True)
+    mentions = re.compile(r'@\[[^\]]*\]\(asset:([^)]*)\)' + (r'|@('+'|'.join(map(re.escape,names))+')' if names else ''))
+    by_name = {a.name:a for a in project.assets}
+    def resolve(value, referenced=None):
+        def substitute(match):
+            asset = assets.get(match[1]) if match[1] else by_name.get(match[2])
+            if asset is None:
+                from fastapi import HTTPException
+                raise HTTPException(422,'提示词含失效的素材引用：'+match[0])
+            if referenced is not None and asset.id not in referenced:
+                referenced.append(asset.id)
+            return asset.name
+        return mentions.sub(substitute,value)
     groups, rows = [], []
     for s in episode.shots:
         description = s.description
         for a in project.assets: description = description.replace(f'@[{a.name}](asset:{a.id})', a.name).replace('@'+a.name, a.name)
         row = {k:getattr(s,k) for k in ('id','title','duration','shot_size','camera_move','speaker','dialogue','delivery','emotion','disabled')}
         row.update(description='；'.join(v for v in (s.scene, description, s.angle, s.lighting, ('音效：'+s.sound) if s.sound else '', ('画面文字：'+s.subtitle) if s.subtitle else '') if v), image_id=register(s.image,s.title), clip_ids=[])
+        row['prompt'] = resolve(s.prompt)
         rows.append(row)
         if s.disabled: continue
         if group_scenes and groups and s.scene and groups[-1][-1][0].scene == s.scene:
@@ -47,6 +61,8 @@ def export_timeline(project, episode, store, group_scenes=True):
         for s, _ in group:
             for aid in s.asset_ids:
                 if aid not in visual_assets: visual_assets.append(aid)
+            for value in (project.prompt_prefix,s.prompt,project.prompt_suffix):
+                resolve(value,visual_assets)
         labels, picture = {}, 0
         for aid in visual_assets:
             a = assets[aid]
@@ -91,7 +107,7 @@ def export_timeline(project, episode, store, group_scenes=True):
                         'start_ms':ms(shot_start),'duration_ms':duration_ms,'media_ids':[audio_id],
                         'source':{'in_ms':0,'out_ms':duration_ms,'duration_ms':math.floor(s.audio_duration*1000+.5)}})
             timing = '' if n == 1 else f' At {int(local//60):02}:{local%60:06.3f}, '
-            desc = row['description']
+            desc = '\n'.join(filter(None,[row['description'],row['prompt']]))
             for name,label in labels.items(): desc = desc.replace(name,label)
             line = f'[Shot {n}]{timing} {s.shot_size}，{s.camera_move}。{desc}'
             if s.dialogue:
@@ -128,7 +144,7 @@ def export_timeline(project, episode, store, group_scenes=True):
     if audio_clips:
         tracks.append({'id':uid(),'type':'audio','role':'audio','name':'对白配音','order':len(tracks),'enabled':True,'visible':True,'muted':False,'locked':False,'clips':audio_clips})
     result={'project_version':'0.17.23','schema_version':4,'name':project.name+' · '+episode.title,
-        'settings':{'fps':project.fps,'width':project.width,'height':project.height,'prepend_prompt':project.style,'append_prompt':'non_diegetic_music:\nn/a.','timeline_zoom':1.2,'current_time':0,'timeline_scroll_left':0,'timeline_scroll_top':0},'media':media,'tracks':tracks}
+        'settings':{'fps':project.fps,'width':project.width,'height':project.height,'prepend_prompt':'\n'.join(filter(None,[resolve(project.prompt_prefix),project.style])),'append_prompt':'\n'.join(filter(None,['non_diegetic_music:\nn/a.',resolve(project.prompt_suffix)])),'timeline_zoom':1.2,'current_time':0,'timeline_scroll_left':0,'timeline_scroll_top':0},'media':media,'tracks':tracks}
     return result, {'schema_version':1,'shots':rows}, files, list(dict.fromkeys(warnings))
 
 

@@ -48,11 +48,40 @@ class AudioTransfer(ImportSong):
     expected_revision: int | None = Field(default=None, ge=0)
 
 
-def song_script(title, lyrics, style):
-    # A fenced block preserves lyric line breaks in the Markdown editor.
-    longest = max((len(run) for run in re.findall(r'`+', lyrics + style)), default=0)
+def fenced_text(text):
+    longest = max((len(run) for run in re.findall(r'`+', text)), default=0)
     fence = '`' * max(3, longest + 1)
-    return f'# {title}\n\n## 歌词\n{fence}text\n{lyrics or "（暂无歌词）"}\n{fence}\n\n## 风格提示词\n{style or "（暂无风格提示词）"}'
+    return f'{fence}text\n{text}\n{fence}'
+
+
+def song_script(title, lyrics, style):
+    return f'# {title}\n\n## 歌词\n{fenced_text(lyrics or "（暂无歌词）")}\n\n## 风格提示词\n{style or "（暂无风格提示词）"}'
+
+
+def lyric_reference(karaoke):
+    """Readable line cues shared by the script and the episode-scoped writing prompt."""
+    def timecode(ms):
+        if type(ms) is not int or ms < 0:
+            return '待对齐'
+        minutes, rest = divmod(ms, 60000)
+        return f'{minutes:02}:{rest // 1000:02}.{rest % 1000:03}'
+
+    labels = {'male': '男声', 'female': '女声', 'chorus': '合唱'}
+    rows = []
+    for index, line in enumerate((karaoke or {}).get('lines') or [], 1):
+        if not isinstance(line, dict):
+            continue
+        parts = line.get('vocal_parts')
+        voices = '＋'.join(labels.get(p, p) for p in parts if isinstance(p, str)) if isinstance(parts, list) else ''
+        delivery = line.get('vocal_delivery')
+        delivery = {'sung': '唱', 'spoken': '说'}.get(delivery, delivery) if isinstance(delivery, str) else None
+        start, end = timecode(line.get('start_ms')), timecode(line.get('end_ms'))
+        review = ' · 待复核' if line.get('needs_review') else ''
+        rows.append(f'L{index:02}  {start}–{end}{review}｜{voices or "声部未标注"}｜{delivery or "唱说未标注"}｜{line.get("text", "")}')
+        note = line.get('vocal_note')
+        if isinstance(note, str) and note.strip():
+            rows.append(f'  演绎说明：{note}')
+    return '## 歌词对齐与演绎标注\n' + fenced_text('\n'.join(rows)) if rows else ''
 
 
 def summary(project, episode):
@@ -118,7 +147,7 @@ def register_mv_api(app, store, secured):
             return {'created': True, 'plan': summary(p, e)}
 
     @app.post('/v1/projects/{id}/mv/transfers', dependencies=secured, tags=['MV'])
-    async def transfer_audio(id: str, payload: str = Form(...), file: UploadFile = File(...)):
+    async def transfer_audio(id: str, payload: str = Form(...), file: UploadFile = File(...), episode_id: str | None = None):
         try:
             req = AudioTransfer.model_validate_json(payload)
         except ValidationError:
@@ -175,6 +204,13 @@ def register_mv_api(app, store, secured):
             with store.lock:
                 p = store.load(id)
                 e = next((e for c in p.chapters for e in c.episodes if e.mv and (e.mv.source, e.mv.song_key) == (req.source, req.song_key)), None)
+                destination = None
+                if episode_id is not None:
+                    destination = next((ep for c in p.chapters for ep in c.episodes if ep.id == episode_id), None)
+                    if destination is None:
+                        raise HTTPException(404, '找不到要关联原曲的分集')
+                    if (e is not None and destination.id != e.id) or (e is None and destination.mv is not None):
+                        raise HTTPException(409, '歌曲或分集已有其他关联')
                 if e and e.mv.transfer_id == req.transfer_id:
                     if e.mv.transfer_fingerprint != digest and not (
                         req.source == 'library' and e.mv.transfer_fingerprint == fingerprint(LEGACY_LIBRARY_SOURCE)
@@ -183,10 +219,15 @@ def register_mv_api(app, store, secured):
                     return {'created': False, 'overwritten': False, 'replayed': True, 'plan': summary(p, e)}
                 if e and not req.overwrite:
                     raise HTTPException(409, {'code': 'already_sent', 'message': '这首歌曲已经发送过，请确认是否覆盖为新版本', 'plan': summary(p, e)})
-                if e and req.expected_revision != p.revision:
-                    raise HTTPException(409, {'code': 'revision_conflict', 'message': '分镜项目已修改，请检查最新版本后再次确认', 'plan': summary(p, e)})
+                if (e or destination) and req.expected_revision != p.revision:
+                    detail = {'code': 'revision_conflict', 'message': '分镜项目已修改，请检查最新版本后再次确认'}
+                    if e is not None:
+                        detail['plan'] = summary(p, e)
+                    raise HTTPException(409, detail)
                 created = e is None
-                if created:
+                if created and destination is not None:
+                    e = destination
+                elif created:
                     chapter = next((c for c in p.chapters if c.title == 'MV 制作计划'), None)
                     if chapter is None:
                         chapter = Chapter(title='MV 制作计划')
@@ -198,7 +239,11 @@ def register_mv_api(app, store, secured):
                 target = store.root(id) / relative
                 temporary.replace(target)
                 e.title = req.title.strip()
-                e.script = song_script(e.title, req.lyrics, req.style_prompt)
+                if not (created and destination is not None and e.script):
+                    e.script = song_script(e.title, req.lyrics, req.style_prompt)
+                reference = lyric_reference(req.karaoke)
+                if reference and reference not in e.script:
+                    e.script += '\n\n' + reference
                 # Retain storyboard work for comparison; source-dependent progress resets.
                 e.mv = MVPlan(**{k: v for k, v in content.items() if k != 'title'},
                               audio=relative, import_version=version, transfer_id=req.transfer_id, transfer_fingerprint=digest)

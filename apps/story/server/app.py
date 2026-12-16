@@ -19,6 +19,7 @@ from storage import Store, atomic_json
 from integrations import safe_url, image_headers, checked, run_agent
 from timeline import export_timeline, bundle
 from agent_api import register_agent_api
+from mv_plans import lyric_reference, register_mv_api
 import image_metadata
 
 
@@ -31,13 +32,13 @@ class AgentRequest(BaseModel):
     mode: Literal['rewrite','shots']
     content: str = Field(min_length=1,max_length=200000)
     instruction: str = Field(default='',max_length=20000)
+    episode_id: str | None = None
 
 
 class GenerateRequest(BaseModel):
-    kind: Literal['asset','shot','board']
+    kind: Literal['asset','shot']
     target_id: str
     prompt: str = Field(default='',max_length=10000)
-    shot_ids: list[str] = Field(default_factory=list, max_length=9)
     prompt_override: str | None = Field(default=None, min_length=1, max_length=20000)
     revision: int | None = None
 
@@ -116,6 +117,14 @@ def create_app(home: Path, cors_origins: list[str] | None = None):
     @app.get('/v1/settings',dependencies=secured)
     def get_settings(): return config()
 
+    @app.get('/v1/changes', dependencies=secured)
+    def changes(project_id: str = ''):
+        def stamp(path):
+            try: return str(path.stat().st_mtime_ns)
+            except FileNotFoundError: return ''
+        return {**store.change_counts(), 'settings': stamp(home/'settings.json'),
+                'jobs': stamp(store.root(project_id)/'jobs') if project_id else ''}
+
     @app.put('/v1/settings',dependencies=secured)
     def put_settings(settings:Settings):
         safe_url(settings.agent_url); safe_url(settings.image_url,True); safe_url(settings.audio_url,True)
@@ -174,7 +183,16 @@ def create_app(home: Path, cors_origins: list[str] | None = None):
     @app.post('/v1/projects/{id}/agent',dependencies=secured)
     def agent(id:str,req:AgentRequest):
         p=store.load(id)
-        return run_agent(config(),req.mode,req.content,req.instruction,p.assets)
+        ep = episode(p, req.episode_id) if req.episode_id is not None else None
+        reference = lyric_reference(ep.mv.karaoke) if ep and ep.mv else ''
+        whole_script = ep is not None and req.content == ep.script
+        content = req.content
+        if reference and whole_script and content.endswith(reference):
+            content = content.removesuffix(reference).rstrip()
+        proposal = run_agent(config(), req.mode, content, req.instruction, p.assets, reference)
+        if reference and whole_script and req.mode == 'rewrite' and reference not in proposal['text']:
+            proposal['text'] = proposal['text'].rstrip() + '\n\n' + reference
+        return proposal
 
     @app.post('/v1/projects/{id}/media',dependencies=secured)
     async def upload(id:str,file:UploadFile):
@@ -222,16 +240,15 @@ def create_app(home: Path, cors_origins: list[str] | None = None):
         from shot_prompt import compile_shot_prompt
         if req.revision is not None and req.revision != p.revision:
             raise HTTPException(409, '项目已变化，请重新预览提示词')
-        e = episode(p, req.target_id) if req.kind == 'board' else None
         shots = [s for c in p.chapters for ep in c.episodes for s in ep.shots]
-        selected = [s for s in e.shots if s.id in req.shot_ids] if e else [s for s in shots if s.id == req.target_id]
+        selected = [s for s in shots if s.id == req.target_id]
         if not selected: raise HTTPException(422, '请先选择镜头')
-        plan = compile_shot_prompt(p, selected, store, req.kind, req.prompt)
+        plan = compile_shot_prompt(p, selected, store, extra=req.prompt)
         return selected, plan
 
     @app.post('/v1/projects/{id}/generation-preview', dependencies=secured)
     def generation_preview(id: str, req: GenerateRequest):
-        if req.kind == 'asset': raise HTTPException(422, '此预览用于分镜与故事板')
+        if req.kind == 'asset': raise HTTPException(422, '此预览用于单镜效果图')
         p = store.load(id)
         _, plan = shot_prompt(p, req)
         return {**plan, 'revision': p.revision}
@@ -273,7 +290,7 @@ def create_app(home: Path, cors_origins: list[str] | None = None):
             if req.kind=='asset':
                 for a in p.assets: prompt=prompt.replace(f'@[{a.name}](asset:{a.id})',a.name).replace('@'+a.name,a.name)
             mode=('fidelity' if uploaded else 'text') if req.kind=='asset' else plan['mode']
-            width,height=storyboard_image_size(p.width,p.height,cfg.storyboard_max_edge) if req.kind in ('shot','board') else (p.width,p.height)
+            width,height=storyboard_image_size(p.width,p.height,cfg.storyboard_max_edge) if req.kind=='shot' else (p.width,p.height)
             payload={'mode':mode,'prompt':prompt.strip(),'references':uploaded,'width':width,'height':height,'steps':cfg.steps,'cfg':cfg.cfg,'seed':-1}
             response=checked(client.post(base+'/v1/jobs',json=payload)).json()
         jid=uid()
@@ -407,7 +424,8 @@ def create_app(home: Path, cors_origins: list[str] | None = None):
         return Response(bundle(result,board,files,warnings),media_type='application/zip',headers={'Content-Disposition':'attachment; filename="timeline.zip"'})
     from mobile import register_mobile
     register_mobile(app,store,secured)
+    from reviews import register_reviews
+    register_reviews(app,store,secured,episode)
     register_agent_api(app,store,secured)
-    from mv_plans import register_mv_api
     register_mv_api(app,store,secured)
     return app
