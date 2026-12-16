@@ -1,12 +1,15 @@
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {Check,Disc3,ImagePlus,Loader2,Trash2} from 'lucide-react';
 import {InfoTip} from '../../../packages/ui/src/Dialog';
 import {t} from './i18n';
+
+import {MusicRevisionContext} from './MusicRevisionContext';
 
 type Cover={id:string;name:string;url:string;is_selected:boolean;created:number};
 type CoverList={covers:Cover[];selected_id:string|null;album_cover:string|null;effective_source:'song'|'album'|'none'};
 type Api=(path:string,options?:RequestInit)=>Promise<any>;
 export function SongCovers({jobId,index,api,disabled}:{jobId:string;index:number;api:Api;disabled:boolean}){
+    const revision=useContext(MusicRevisionContext)?.covers;
     const [data,setData]=useState<CoverList|null>(null);
     const [images,setImages]=useState<Record<string,string>>({});
     const [error,setError]=useState('');
@@ -15,7 +18,8 @@ export function SongCovers({jobId,index,api,disabled}:{jobId:string;index:number
     const input=useRef<HTMLInputElement>(null);
     const apiRef=useRef(api);apiRef.current=api;
     const route=`/v1/music/jobs/${encodeURIComponent(jobId)}/songs/${index}/covers`;
-    useEffect(()=>{let alive=true;setData(null);setImages({});setError('');apiRef.current(route).then(value=>{if(alive)setData(value);}).catch(e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[route,attempt]);
+    useEffect(()=>{setData(null);setImages({});},[route]);
+    useEffect(()=>{let alive=true;setError('');apiRef.current(route).then(value=>{if(alive)setData(value);}).catch(e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[route,attempt,revision]);
     useEffect(()=>{let alive=true;for(const item of data?.covers||[]){if(images[item.id])continue;apiRef.current(item.url).then(value=>{if(alive)setImages(old=>({...old,[item.id]:value.cover}));}).catch(e=>{if(alive)setError(String(e));});}return()=>{alive=false;};},[data]);
     async function mutate(path:string,options:RequestInit){if(busy||disabled)return;setBusy(true);setError('');try{setData(await apiRef.current(path,options));}catch(e){setError(String(e));}finally{setBusy(false);}}
     async function upload(file:File){

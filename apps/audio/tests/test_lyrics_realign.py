@@ -103,7 +103,8 @@ def test_overlap_error_names_both_lines():
         corrected_timeline(source, edits)
 
 
-def test_unset_end_preserved_in_save_and_exports(tmp_path):
+@pytest.mark.parametrize('cleared', [('end_ms',), ('start_ms',), ('start_ms', 'end_ms')])
+def test_unset_bounds_preserved_in_save_and_exports(tmp_path, cleared):
     app = create_app(tmp_path/'app', token='test')
     manager = app.state.manager
     original = fixture_timeline()
@@ -113,20 +114,21 @@ def test_unset_end_preserved_in_save_and_exports(tmp_path):
                    ('aligned', 'lyrics', 'succeeded', 1, 1, '{}', json.dumps(result), None))
     save = next(route.endpoint for route in app.routes if getattr(route, 'path', '') == '/v1/lyrics/jobs/{job_id}/timing')
     edits = deepcopy(original)
-    edits['lines'][0]['end_ms'] = None
+    for field in cleared:
+        edits['lines'][0][field] = None
     async def run():
         saved = await save('aligned', edits)
         line = saved['result']['karaoke']['lines'][0]
-        assert line['start_ms'] == 1000 and line['end_ms'] is None
+        assert (line['start_ms'], line['end_ms']) == (edits['lines'][0]['start_ms'], edits['lines'][0]['end_ms'])
         assert line['words'] == original['lines'][0]['words']
         assert saved['result']['karaoke']['lines'][1] == original['lines'][1]
-        assert json.loads((tmp_path/'karaoke.json').read_text(encoding='utf-8'))['lines'][0]['end_ms'] is None
+        assert json.loads((tmp_path/'karaoke.json').read_text(encoding='utf-8'))['lines'][0] == line
         for ext in ['srt', 'lrc', 'ass']:
             text = (tmp_path/('karaoke.'+ext)).read_text(encoding='utf-8')
             assert 'Hello world' not in text and 'Again' in text
         # A later save retains null even when the source still has word timing.
         saved = await save('aligned', saved['result']['karaoke'])
-        assert saved['result']['karaoke']['lines'][0]['end_ms'] is None
+        assert saved['result']['karaoke']['lines'][0] == line
     with pytest.raises(StopIteration):
         run().send(None)
     assert original['lines'][0]['end_ms'] == 3000

@@ -20,6 +20,7 @@ const lyricTranslations = new Map();
 const generationModels = [{id:1,name:'YuE2'}, {id:2,name:'Studio v5'}];
 const songModels = new Map();
 let rejectNextTranslationSave = false;
+const musicRevision={catalog:0,lyrics:0,models:0,covers:0,recordings:0};
 
 const imports = Array.from({length:205},(_,index)=>({
   id:`archive-${index}`,service:'music',status:'succeeded',created:1750000000+index,error:null,
@@ -50,7 +51,8 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     await context.addInitScript(startup=>{
       localStorage.setItem('local-ai-ui-language','zh-CN');
       localStorage.setItem('local-ai-draft-v1:main.tsx:page',JSON.stringify('music'));
-      localStorage.setItem('local-ai-draft-v1:main.tsx:musicWorkspace',JSON.stringify(startup?'导入测试':''));
+      const workspaceKey='local-ai-draft-v1:main.tsx:musicWorkspace';
+      if(localStorage.getItem(workspaceKey)===null)localStorage.setItem(workspaceKey,JSON.stringify(startup?'导入测试':''));
     },checkStartup);
     const errors = [];
     const page = await context.newPage();
@@ -110,9 +112,18 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
         await route.fulfill({status:range?206:200,contentType:'audio/wav',body:editorAudio.subarray(start,end+1),headers});
         return;
       }
-      else if (url.pathname==='/v1/status') body = {services,current_job:null,queued:0};
+      else if (url.pathname==='/v1/status') body = {services,current_job:null,queued:0,music_revision:musicRevision};
       else if (url.pathname==='/v1/config') body = Object.fromEntries(Object.keys(services).map(name=>[name,{}]));
+      else if (request.method()==='PATCH' && /^\/v1\/music\/jobs\/[^/]+\/songs\/\d+$/.test(url.pathname)) {
+        const [,id,index]=url.pathname.match(/\/jobs\/([^/]+)\/songs\/(\d+)$/);
+        const job=[...jobs,...imports].find(row=>row.id===id);
+        job.song_metadata??={};
+        job.song_metadata[index]={...job.song_metadata[index],...request.postDataJSON()};
+        musicRevision.catalog++;
+        body=job;
+      }
       else if (url.pathname==='/v1/jobs') body = jobs;
+      else if (url.pathname==='/v1/jobs/'+batchId) body=batch;
       else if (url.pathname==='/v1/music/imports') body = imports.filter(job=>!url.searchParams.has('workspace')||job.request.source_group===url.searchParams.get('workspace'));
       else if (url.pathname.endsWith('/covers')) body={covers:[]};
       else if (url.pathname.endsWith('/language') && request.method()==='PUT') {
@@ -122,6 +133,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
         body={default:'alt',versions:[{id:'alt',name:'Refreshed.wav'}]};
       }
       else if (url.pathname.endsWith('/playback-versions')) body={default:null,versions:[]};
+      else if (url.pathname.endsWith('/lyrics-versions')) body={default:null,versions:[]};
       else if (url.pathname.startsWith('/v1/music/workspaces/')&&url.pathname.endsWith('/songs')) body=[];
       else if (url.pathname===`/v1/music/jobs/${older.id}/source`) body={title:'Song_2',job_id:batchId,audio_index:1,group:'Original workspace',created:1,duration:62,model:'YuE2',style,lyrics,available:true,url:`/v1/jobs/${batchId}/files/1`};
       else if (url.pathname==='/v1/music/jobs/archive-0/source') body=null;
@@ -182,6 +194,190 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       return;
     }
     await page.locator('.music-song').nth(2).waitFor();
+    if(process.argv.includes('--lyrics-versions')){
+      const endpoint='/v1/music/jobs/'+batchId+'/songs/1/lyrics-versions';
+      const current={id:'current',name:'Song_2.karaoke.json',can_restore:false};
+      const history={id:'previous',name:'Song_2.karaoke_20260101_113000.json',can_restore:true};
+      const incompatible={id:'other',name:'Song_2.karaoke_20251230_181501.json',can_restore:false};
+      const backup={id:'backup',name:'Song_2.karaoke_20260102_103300.json',can_restore:true};
+      const headers={'Access-Control-Allow-Origin':'*'};
+      let versions=[],rejectRestore=true,release;
+      const loaded=new Promise(resolve=>{release=resolve;});
+      await page.route('**'+endpoint+'**',async route=>{
+        const request=route.request(),path=new URL(request.url()).pathname;
+        if(request.method()==='OPTIONS')return route.fallback();
+        if(path===endpoint+'/refresh'&&request.method()==='POST')versions=[current,history,incompatible];
+        else if(path===endpoint+'/default'&&request.method()==='PUT'){
+          assert.deepEqual(request.postDataJSON(),{version:history.id});
+          if(rejectRestore){
+            rejectRestore=false;
+            return route.fulfill({status:409,json:{detail:'歌词对齐已变化，请刷新后重试'},headers});
+          }
+          versions.splice(1,0,backup);
+        }else if(path===endpoint&&request.method()==='GET')await loaded;
+        else throw Error('Unexpected version request: '+request.method()+' '+path);
+        await route.fulfill({json:{default:versions.length?'current':null,versions},headers});
+      });
+      const card=n=>page.getByRole('article',{name:'查看歌曲详情：Song_'+n,exact:true});
+      const panel=page.locator('.song-details-panel');
+      const list=panel.getByRole('region',{name:'歌词对齐版本',exact:true});
+      const row=item=>list.locator('.song-lyrics-version').filter({hasText:item.name});
+      const refresh=list.getByRole('button',{name:'刷新目录',exact:true});
+      const restore=row(history).getByRole('button',{name:'设为默认',exact:true});
+      await card(2).press('Enter');
+      await list.getByText('正在加载…',{exact:true}).waitFor();
+      assert.ok(await refresh.isDisabled());
+      release();
+      await list.getByText('未找到歌词对齐文件').waitFor();
+      await refresh.click();
+      await row(current).getByText('默认',{exact:true}).waitFor();
+      await row(incompatible).getByText('不可恢复').waitFor();
+      assert.equal(await list.getByRole('button',{name:'设为默认'}).count(),1);
+      await row(history).getByRole('button',{name:'复制文件名 '+history.name}).click();
+      assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),history.name);
+      await restore.click();
+      await list.getByRole('alert').filter({hasText:'歌词对齐已变化'}).waitFor();
+      await refresh.click();
+      const synced=page.waitForResponse(response=>response.url().endsWith('/v1/jobs/'+batchId)&&response.request().method()==='GET');
+      await restore.click();
+      await synced;
+      await list.getByRole('status').filter({hasText:'已恢复 '+history.name}).waitFor();
+      await row(backup).waitFor();
+      assert.equal(await list.getByRole('alert').count(),0);
+      assert.equal(await row(current).locator('.song-version-default').count(),1);
+      versions=Array.from({length:20},(_,i)=>({...history,id:'external-'+i,name:'external-'+i+'.json'}));
+      versions.unshift(current);
+      musicRevision.lyrics++;
+      await list.getByText('external-19.json',{exact:true}).waitFor();
+      assert.ok(await list.locator('.song-version-list').evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth===el.clientWidth));
+      versions=[{...current,name:'Refreshed.karaoke.json'}];
+      await panel.getByRole('region',{name:'播放版本',exact:true}).getByRole('button',{name:'刷新目录'}).click();
+      await list.getByText('Refreshed.karaoke.json',{exact:true}).waitFor();
+      await card(1).press('Enter');
+      await list.getByText('未找到歌词对齐文件').waitFor();
+      assert.equal(await list.locator('.song-lyrics-version').count(),0);
+      assert.deepEqual(errors,[]);
+      console.log('Verified lyric alignment version loading, refresh, copy, restore, backups, incompatible history, external changes and song isolation.');
+      return;
+    }
+    if(process.argv.includes('--list-settings')){
+      const query=page.getByRole('searchbox',{name:'搜索歌名、风格'});
+      const overviewQuery=page.getByRole('textbox',{name:'搜索工作区'});
+      const order=page.getByRole('combobox',{name:'歌曲排序'});
+      const trigger=page.locator('.song-filter-dropdown summary');
+      const filters=page.locator('.song-filter-popover');
+      await query.fill('Song_1');
+      await order.selectOption('track-desc');
+      await page.locator('.workspace-back').click();
+      await overviewQuery.fill('Imported 0');
+      const enter=page.getByRole('button',{name:'进入工作区 导入测试',exact:true});
+      await enter.click();
+      assert.equal(await query.inputValue(),'Imported 0');
+      await query.fill('Imported');
+      await trigger.click();
+      await filters.getByRole('radio',{name:'专辑',exact:true}).check();
+      await filters.getByRole('combobox',{name:'歌曲语言筛选'}).selectOption('ja');
+      for(const name of ['原曲','4 星','仅看有音频','歌谱','仅看收藏']){
+        await filters.getByRole('button',{name,exact:true}).click();
+      }
+      await page.reload();
+      assert.equal(await query.inputValue(),'Imported');
+      assert.equal(await order.inputValue(),'track-desc');
+      await trigger.click();
+      assert.ok(await filters.getByRole('radio',{name:'专辑',exact:true}).isChecked());
+      assert.equal(await filters.getByRole('combobox',{name:'歌曲语言筛选'}).inputValue(),'ja');
+      for(const name of ['原曲','4 星','仅看有音频','歌谱','仅看收藏']){
+        assert.equal(await filters.getByRole('button',{name,exact:true}).getAttribute('aria-pressed'),'true');
+      }
+      await filters.getByRole('button',{name:'重置筛选'}).click();
+      await filters.getByRole('button',{name:'仅看有音频',exact:true}).click();
+      await page.reload();
+      await page.getByRole('article',{name:'查看歌曲详情：Imported 0',exact:true}).waitFor();
+      assert.equal(await page.locator('.music-song').count(),1);
+      await page.locator('.workspace-back').click();
+      await page.reload();
+      assert.equal(await overviewQuery.inputValue(),'Imported 0');
+      await overviewQuery.fill('');
+      await page.getByRole('button',{name:'进入工作区 未分组',exact:true}).click();
+      assert.equal(await query.inputValue(),'Song_1');
+      await query.fill('');
+      await trigger.click();
+      await filters.getByRole('button',{name:'重置筛选'}).click();
+      await page.reload();
+      await page.locator('.music-song').nth(2).waitFor();
+      assert.equal(await query.inputValue(),'');
+      assert.equal(await order.inputValue(),'track-desc');
+      await trigger.click();
+      assert.ok(await filters.getByRole('button',{name:'重置筛选'}).isDisabled());
+      assert.deepEqual(errors,[]);
+      console.log('Song filters, sort order, workspace searches, overview search, and cleared settings survived reopening.');
+      return;
+    }
+    if(process.argv.includes('--external-updates')){
+      await page.getByRole('button',{name:'Workspaces',exact:true}).click();
+      await page.getByRole('button',{name:'进入工作区 导入测试',exact:true}).click();
+      await page.getByRole('combobox',{name:'歌曲排序'}).selectOption('track-desc');
+      const row=title=>page.getByRole('article',{name:'查看歌曲详情：'+title,exact:true});
+      await row('Imported 0').press('Enter');
+      const panel=page.locator('.song-details-panel');
+      await row('Imported 0').getByRole('button',{name:'重命名 歌名'}).click();
+      await row('Imported 0').getByLabel('歌曲序号',{exact:true}).fill('053');
+      // Issue a standalone API request, bypassing the application's save and refresh handlers.
+      await page.evaluate(async()=>{
+        const response=await fetch('http://127.0.0.1:19876/v1/music/jobs/archive-0/songs/0',{method:'PATCH',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({title:'Remote rename',track_number:81,song_type:'original'})});
+        if(!response.ok)throw Error('Fixture update failed');
+      });
+      await panel.getByRole('heading',{name:'Remote rename'}).waitFor({timeout:10000});
+      await panel.getByRole('button',{name:'设置歌曲类型 · 原曲'}).waitFor();
+      assert.equal(await page.locator('.music-song').first().getAttribute('aria-label'),'查看歌曲详情：Remote rename');
+      assert.equal(await row('Remote rename').getByLabel('歌曲序号',{exact:true}).inputValue(),'053');
+      const save=page.waitForRequest(req=>req.method()==='PATCH');
+      await row('Remote rename').getByRole('button',{name:'保存',exact:true}).click();
+      assert.deepEqual((await save).postDataJSON(),{track_number:53});
+      await row('Remote rename').getByText('053',{exact:true}).waitFor();
+      assert.deepEqual(errors,[]);
+      console.log('External API edits refreshed imported rows, sort order and open details, preserving an independent draft.');
+      return;
+    }
+    if(process.argv.includes('--track-numbers')){
+      const card=title=>page.getByRole('article',{name:'查看歌曲详情：'+title,exact:true});
+      const edit=async(title,value,newTitle)=>{
+        const row=card(title);
+        await row.getByRole('button',{name:'重命名 歌名'}).click();
+        await row.getByLabel('歌曲序号',{exact:true}).fill(value);
+        if(newTitle)await row.getByRole('textbox',{name:'歌名',exact:true}).fill(newTitle);
+        const posted=page.waitForRequest(request=>request.method()==='PATCH');
+        await row.getByRole('button',{name:'保存',exact:true}).click();
+        const payload=(await posted).postDataJSON();
+        assert.deepEqual(payload,newTitle?{title:newTitle,track_number:Number(value)}:{track_number:Number(value)});
+        await card(newTitle||title).getByText(value.padStart(3,'0'),{exact:true}).waitFor();
+      };
+      await edit('Song_0','10');
+      await edit('Song_2','2','Second');
+      const order=page.getByRole('combobox',{name:'歌曲排序'});
+      const titles=page.locator('.music-song .song-title>strong');
+      await order.selectOption('track-asc');
+      assert.deepEqual(await titles.allTextContents(),['Song_1','Second','Song_0']);
+      await order.selectOption('track-desc');
+      assert.deepEqual(await titles.allTextContents(),['Song_0','Second','Song_1']);
+      await card('Song_0').press('Enter');
+      const panel=page.locator('.song-details-panel');
+      const tag=panel.getByRole('button',{name:'设置歌曲类型 · Cover'});
+      assert.ok(await tag.evaluate(el=>el.previousElementSibling.getAttribute('aria-label').startsWith('设置歌曲语言')));
+      await tag.click();
+      const dialog=page.getByRole('dialog',{name:'设置歌曲类型'});
+      await dialog.getByRole('combobox').selectOption('original');
+      await dialog.getByRole('button',{name:'保存',exact:true}).click();
+      await panel.getByRole('button',{name:'设置歌曲类型 · 原曲'}).waitFor();
+      await page.reload();
+      await card('Song_0').getByText('010',{exact:true}).waitFor();
+      await card('Song_0').press('Enter');
+      await panel.getByRole('button',{name:'设置歌曲类型 · 原曲'}).waitFor();
+      assert.deepEqual(errors,[]);
+      console.log('Verified track-number editing, numeric sorting and editable song type after reload.');
+      return;
+    }
     if(process.argv.includes('--generation-models')){
       const nav=page.locator('nav');
       const panel=page.locator('.song-details-panel');
@@ -257,7 +453,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       assert.doesNotMatch(await covers.innerText(),/未指定歌曲封面/);
       await covers.getByRole('button',{name:'封面说明',exact:true}).hover();
       await page.getByRole('tooltip').filter({hasText:'未指定歌曲封面'}).waitFor();
-      const refresh=panel.getByRole('button',{name:'刷新目录',exact:true});
+      const refresh=panel.getByRole('region',{name:'播放版本',exact:true}).getByRole('button',{name:'刷新目录',exact:true});
       assert.equal(await refresh.innerText(),'');
       assert.equal(await refresh.locator('svg').count(),1);
       await refresh.click();
@@ -358,7 +554,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
       return;
     }
     assert.deepEqual(await page.locator('.music-song .song-title>strong').allTextContents(),['Song_0','Song_1','Song_2']);
-    assert.equal(await page.locator('.music-song').filter({hasText:'Song_0'}).locator('.song-title-tag').innerText(),'Cover');
+    assert.equal(await page.locator('.music-song').filter({hasText:'Song_0'}).locator('.song-title-tag').innerText(),'000');
     const timing=page.locator('.music-song').filter({hasText:'Song_2'}).locator('.song-timing');
     assert.equal(await timing.locator('.song-created-meta').count(),0);
     assert.equal((await timing.innerText()).includes('歌曲时长'),false);
@@ -370,8 +566,7 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     const zoomSlider=audioEditor.locator('.audio-editor-tools label').filter({hasText:'波形缩放'}).locator('input[type=range]');
     await zoomSlider.waitFor();
     assert.equal(await zoomSlider.getAttribute('max'),'100');
-    await zoomSlider.focus();await zoomSlider.press('End');
-    await page.waitForFunction(()=>document.querySelector('.audio-editor-tools input[type=range]')?.value==='100');
+    assert.equal(await zoomSlider.inputValue(),'100','The desktop audio editor opens at maximum zoom');
     const wave=audioEditor.locator('.audio-wave-scroll'),waveCanvas=wave.locator('canvas');
     const dimensions=await wave.evaluate(node=>({view:node.clientWidth,full:node.scrollWidth,bitmap:node.querySelector('canvas').width}));
     assert.ok(Math.abs(dimensions.full/dimensions.view-100)<.02,JSON.stringify(dimensions));
@@ -587,12 +782,14 @@ for(let i=0;i<20*8000;i++)editorAudio.writeInt16LE(Math.round(10000*Math.sin(2*M
     assert.equal(await page.locator('.music-song').count(),1);
     await page.locator('.song-filter-dropdown summary').click();
     const playable=page.locator('.music-song');
-    assert.equal(await playable.locator('.song-title-tag').innerText(),'Cover');
+    assert.equal(await playable.locator('.song-title-tag').innerText(),'000');
     assert.equal(await playable.locator('.song-duration-meta strong').innerText(),'03:09.720');
     assert.equal(await playable.getByRole('button',{name:'播放',exact:true}).isEnabled(),true);
     await playable.click({position:{x:8,y:8}});
     assert.equal(await panel.getByRole('button',{name:'播放',exact:true}).count(),0);
     await panel.getByText('未保存来源歌曲信息',{exact:true}).waitFor();
+    assert.deepEqual(await panel.getByRole('heading',{name:/^(歌词|播放版本|歌词对齐版本|歌曲封面|生成描述)$/}).allTextContents(),
+      ['歌词','播放版本','歌词对齐版本','歌曲封面','生成描述']);
     await panel.getByRole('button',{name:'关闭歌曲详情',exact:true}).click();
     await playable.getByRole('button',{name:'更多操作',exact:true}).click();
     assert.equal(await page.getByRole('menuitem',{name:'Cover',exact:true}).isEnabled(),true);

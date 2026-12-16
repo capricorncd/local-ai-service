@@ -28,6 +28,7 @@ def test_unified_routes(tmp_path, monkeypatch):
     # This test covers missing configuration, independent of models installed locally.
     app.state.manager.config.tts.breeze_model_dir=str(tmp_path/'missing-breeze-model')
     with TestClient(app) as client:
+        client.portal.call(lambda: app.state.manager.startup_task)
         client.headers['Authorization']='Bearer test'
         submit=AsyncMock(return_value={'id':'tts','status':'queued'})
         monkeypatch.setattr(app.state.manager,'submit',submit)

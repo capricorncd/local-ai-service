@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from .core import Manager, connect, inside
-from .lyrics_text_edits import apply_line_edits, recording_lyrics
+from .lyrics_text_edits import apply_line_edits
 from .music_lyric_text import commit_alignment, latest_alignment, require_lyric_song, saved_recording_lyrics, write_recording_text
 from .models import LyricsRequest, Config, VocalColors, AukRequest, ScoreEditRequest, MusicVariationRequest, MusicRequest, DenoiseRequest, SeparationRequest, SfxRequest, TtsRequest, VcRequest
 from .voices import VOICES, VOICE_IDS
@@ -74,6 +74,10 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
             raise HTTPException(403, '此功能仅限桌面应用使用')
         if not secrets.compare_digest(x_desktop_key, desktop_key):
             raise HTTPException(403, '桌面连接已失效，请重新连接或重启应用')
+
+    @app.delete('/internal/tts/jobs/{job_id}', dependencies=[Depends(desktop_auth)], include_in_schema=False)
+    async def trash_tts_job(job_id: str):
+        return await manager.trash_generated_job(job_id, 'tts')
 
     async def remove_music_song(job_id, index, mode):
         result = await manager.trash_music_song(job_id, index, mode)
@@ -190,7 +194,10 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
 
     @app.get('/v1/status', dependencies=secured)
     def status():
-        return {'services': manager.status(), 'gpu_policy': '串行推理 · 每任务结束释放模型', 'current_job': manager.current, 'queued': manager.queue.qsize()}
+        from .music_revisions import music_revisions
+        with connect(manager.db_path) as db:
+            revision = music_revisions(db)
+        return {'services': manager.status(), 'gpu_policy': '串行推理 · 每任务结束释放模型', 'current_job': manager.current, 'queued': manager.queue.qsize(), 'music_revision': revision}
 
     @app.get('/v1/config', dependencies=secured)
     def config():
@@ -342,7 +349,7 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         from .music_lora import catalog
         return catalog(manager.active.music.lora_dir)
 
-    from .models import SongMetadata, MusicWorkspaceRequest, MusicWorkspaceRenameRequest, MusicWorkspaceDetailsRequest, MusicWorkspaceDetailsPatch, MusicAnnotationRequest
+    from .models import SongMetadata, SongMetadataPatch, MusicWorkspaceRequest, MusicWorkspaceRenameRequest, MusicWorkspaceDetailsRequest, MusicWorkspaceDetailsPatch, MusicAnnotationRequest
 
     @app.put('/v1/music/jobs/{job_id}/songs/{index}/annotation', dependencies=secured)
     def annotate_music(job_id: str, index: int, annotation: MusicAnnotationRequest):
@@ -398,7 +405,11 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
 
     @app.put('/v1/music/jobs/{job_id}/songs/{index}', dependencies=secured)
     def edit_song(job_id: str, index: int, metadata: SongMetadata):
-        return manager.edit_song(job_id, index, metadata.title, metadata.group, metadata.notes)
+        return manager.edit_song(job_id, index, **metadata.model_dump())
+
+    @app.patch('/v1/music/jobs/{job_id}/songs/{index}', dependencies=secured)
+    def patch_song(job_id: str, index: int, metadata: SongMetadataPatch):
+        return manager.edit_song(job_id, index, **metadata.model_dump(exclude_none=True))
 
     @app.post('/v1/music/jobs/{job_id}/songs/{index}/played', dependencies=secured)
     def mark_music_played(job_id: str, index: int):
@@ -576,6 +587,8 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         return await response_for(await manager.submit('vc', params), wait)
 
     song_lyrics_lock = asyncio.Lock()
+    from .lyrics_versions import register_lyrics_versions, sync_song_versions
+    register_lyrics_versions(app, manager, secured, song_lyrics_lock)
 
     def song_lyrics_source(job_id, index):
         song = manager.job(job_id)
@@ -606,17 +619,31 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
         return {'job': latest}
 
     @app.post('/v1/music/jobs/{job_id}/songs/{index}/lyrics', dependencies=secured)
-    async def align_song_lyrics(job_id: str, index: int):
+    async def align_song_lyrics(job_id: str, index: int, force: bool = False):
         async with song_lyrics_lock:
             song = manager.job(job_id)
             path = version_path(manager, job_id, index, 'default', job=song)
             previous = latest_song_lyrics(job_id, index)
-            if previous and previous['status'] in ('queued', 'running', 'succeeded') and matches_alignment_audio(previous, path):
-                return await response_for(previous, False)
+            if previous and matches_alignment_audio(previous, path):
+                if previous['status'] in ('queued', 'running') or (previous['status'] == 'succeeded' and not force):
+                    return await response_for(previous, False)
             from .lyrics_worker import clean_lyrics
-            params = {'input_path': str(path), 'lyrics': clean_lyrics(recording_lyrics(song['request'], index)),
+            with connect(manager.db_path) as db:
+                lyrics = clean_lyrics(saved_recording_lyrics(db, song['request'], index))
+            params = {'input_path': str(path), 'lyrics': lyrics,
                       'language': 'auto', 'source_job_id': job_id, 'source_audio_index': index,
                       'source_audio_file_id': file_key(path), 'source_title': song['result']['files'][index].get('title', '')}
+            if force and previous and previous['status'] == 'succeeded':
+                lines = ((previous.get('result') or {}).get('karaoke') or {}).get('lines', [])
+                if not lyrics:
+                    params['lyrics'] = '\n'.join(line['text'] for line in lines)
+                params['line_annotations'] = [
+                    {key: line[key] for key in ('text', 'vocal_parts', 'vocal_delivery', 'vocal_note') if key in line}
+                    for line in lines
+                ]
+            elif previous and previous['status'] in ('failed', 'cancelled') and 'line_annotations' in previous['request']:
+                params['line_annotations'] = previous['request']['line_annotations']
+                params['lyrics'] = lyrics or previous['request']['lyrics']
             return await response_for(await manager.submit('lyrics', params), False)
 
     @app.put('/v1/lyrics/jobs/{job_id}/timing', dependencies=secured)
@@ -647,6 +674,7 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
                     raise HTTPException(422, str(exc)) from exc
                 origin = json.loads(row['request'])
                 source_id = origin.get('source_job_id')
+                previous_text = None
                 if source_id and any('edit_from_text' in line for line in edits['lines']):
                     index = origin['source_audio_index']
                     latest = latest_alignment(db, source_id, index)
@@ -655,6 +683,7 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
                     source = require_lyric_song(db, source_id, index)
                     request = json.loads(source['request'])
                     raw = saved_recording_lyrics(db, request, index)
+                    previous_text = {index: raw}
                     lyrics = apply_line_edits(raw, [r['text'] for r in result['karaoke']['lines']],
                                               [r['text'] for r in data['lines']])
                     if len(lyrics) > 20000:
@@ -662,6 +691,10 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
                     write_recording_text(db, source_id, index, request, lyrics,
                                          len(json.loads(source['result'] or '{}').get('files', [])))
                 commit_alignment(db, job_id, result, data)
+            sync_song_versions(manager, source_id, origin.get('source_audio_index'), previous={job_id: karaoke})
+            if previous_text:
+                from .song_lyrics_files import sync_song_text
+                sync_song_text(manager, source_id, index=index, previous=previous_text)
             return manager.job(job_id)
 
     from .lyrics_realign import register_lyrics_realign
@@ -790,7 +823,7 @@ def create_app(home: Path | None = None, token: str | None = None, cors_origins:
             return f.read().decode('utf-8', errors='replace').splitlines()[-200:]
 
     from .audio_editor import register_audio_editor
-    register_audio_editor(app, manager, secured)
+    register_audio_editor(app, manager, secured, song_lyrics_lock)
     from .music_lyric_translations import register_lyric_translations
     register_lyric_translations(app, manager, secured)
     from .music_lyric_text import register_lyric_text

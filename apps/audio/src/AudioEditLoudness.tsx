@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {Dialog} from '@local-ai/ui';
 import {t} from './i18n';
-import type {EditState} from './audioEditTimeline';
+import {editPayload, type EditState} from './audioEditTimeline';
 
 type Levels = {integrated_lufs: number | null; true_peak_dbtp: number | null};
 type Comparison = {original: Levels; edited: Levels};
@@ -16,7 +16,7 @@ export function AudioEditLoudness({api, endpoint, revision, edit, onClose}: {
  apiRef.current = api;
  useEffect(() => {
   const controller = new AbortController();
-  const body = {revision, clips: edit.clips, fade_in: edit.fadeIn, fade_out: edit.fadeOut, gain_db: edit.gain};
+  const body = editPayload(edit, revision);
   apiRef.current(endpoint + '/loudness', {method: 'POST', body: JSON.stringify(body), signal: controller.signal})
    .then(result => {if (!controller.signal.aborted) setComparison(result);})
    .catch(reason => {if (!controller.signal.aborted) setError(String(reason));});

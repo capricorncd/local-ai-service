@@ -5,7 +5,7 @@ import {ChevronDown,Disc3,LocateFixed,RefreshCw} from 'lucide-react';
 import {activeMobileLyric,lyricTextLines,mobileLyricLines,translationLanguageName,type MobileLyricData} from './mobileLyricTiming';
 
 type Api=(path:string,options?:RequestInit)=>Promise<any>;
-export function MobileLyrics({song,cover,audio,api,onClose,onOpenWorkspace}:{song:{job_id:string;index:number;title:string;duration:number;workspace:string;favorite:boolean};cover?:string;audio:RefObject<HTMLAudioElement|null>;api:Api;onClose:()=>void;onOpenWorkspace:()=>void}){
+export function MobileLyrics({song,cover,audio,api,onClose,onOpenWorkspace,revision}:{revision?:number;song:{job_id:string;index:number;title:string;duration:number;workspace:string;favorite:boolean};cover?:string;audio:RefObject<HTMLAudioElement|null>;api:Api;onClose:()=>void;onOpenWorkspace:()=>void}){
     const preferenceKey=`local-ai-mobile-translation:${encodeURIComponent(song.job_id)}:${song.index}`;
     function savedLanguage(){try{return localStorage.getItem(preferenceKey)||'';}catch{return '';}}
     const [data,setData]=useState<MobileLyricData|null>(null);
@@ -28,13 +28,12 @@ export function MobileLyrics({song,cover,audio,api,onClose,onOpenWorkspace}:{son
         return()=>{window.removeEventListener('keydown',escape);document.body.style.overflow=oldOverflow;if(previous?.isConnected)previous.focus();};
     },[onClose]);
     useEffect(()=>{
-        const controller=new AbortController();setData(null);setError('');setFollowing(true);setTime(audio.current?.currentTime?audio.current.currentTime*1000:0);
-        setLanguage(savedLanguage());
+        const controller=new AbortController();setError('');
         apiRef.current(`/mobile/api/songs/${encodeURIComponent(song.job_id)}/${song.index}/lyrics`,{signal:controller.signal})
             .then(value=>{if(!controller.signal.aborted)setData(value);})
             .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));});
         return()=>controller.abort();
-    },[song.job_id,song.index,attempt]);
+    },[song.job_id,song.index,attempt,revision]);
     useEffect(()=>{
         const player=audio.current;if(!player)return;
         const update=()=>setTime(player.currentTime*1000);

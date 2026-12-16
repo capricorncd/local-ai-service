@@ -1,11 +1,15 @@
 import {recordingLyrics} from './songLyricsText';
+import {MusicRevisionContext} from './MusicRevisionContext';
 import {Select} from '../../../packages/ui/src/Select';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {AudioEditor} from './AudioEditor';
-import {songLanguageName} from './songLanguages';
+import {songLanguageName,songLanguageOptions} from './songLanguages';
 import {CollectionMarks,type CollectionMark} from './CollectionMarks';
-import {compareMusicItems,musicSortOptions,workspaceSortOptions} from './musicSorting';
-import {type PlaybackTrack} from './playbackQueue';
+import {compareMusicItems,musicSortOptions,songSortOptions,workspaceSortOptions} from './musicSorting';
+import {useDraft} from './useDraft';
+import {isPlaybackSpace} from './exclusivePlayback';
+import {revealSongCard,songCardId} from './songCardNavigation';
+import {recordingSource,type PlaybackTrack} from './playbackQueue';
 import {SongFilters} from './SongFilters';
 import {SongMoveMenu} from './SongMoveMenu';
 import {SongTitle} from './SongTitle';
@@ -17,8 +21,7 @@ import {SongDetails} from './SongDetails';
 import type {TranslationRequest} from './SongLyricsTabs';
 import {SongTiming, songDuration} from './SongTiming';
 import {RevealFileButton} from './RevealFileButton';
-import {PlaybackMark, PlaybackHistoryContext} from './PlaybackMark';
-import {isCoverSong} from './songOrigin';
+import {PlaybackMark, PlaybackContext, PlaybackHistoryContext} from './PlaybackMark';
 import {t, locale, useLanguage, LanguageSettings, serviceMessage} from './i18n';
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Scissors, Copy, Star, Heart, Folder, Plus, RefreshCw, Info, Search, ChevronRight, Download, ListMusic, Play, Loader2, Mic2, Shuffle, Pencil, FilePenLine, Split, Trash2, Square, X, Send, Disc3 } from 'lucide-react';
@@ -32,6 +35,8 @@ export type SongJob = {
         title: string;
         group: string;
         notes?: string;
+        track_number?:number;
+        song_type?:'original'|'cover';
     }>;
     id: string;
     service: string;
@@ -57,10 +62,11 @@ export type SongJob = {
         }[];
     } | null;
 };
+type SongEdit={title?:string;group?:string;notes?:string;track_number?:number;song_type?:'original'|'cover'};
 export type SongDeleteMode = 'record' | 'directory';
 type WorkspaceSummary = {name:string;count:number;updated:number|null};
 type AlbumSong = {job_id:string;song_index:number;title:string;position:number;is_lead:boolean};
-function songWorkspace(job:SongJob,index:number){
+export function songWorkspace(job:SongJob,index:number){
     return job.song_metadata?.[String(index)]?.group??String(job.request.source_group||job.request.workspace||'');
 }
 function songFolder(job:SongJob,index:number){
@@ -74,7 +80,10 @@ function songFolder(job:SongJob,index:number){
     const relative=folders.values().next().value??'';
     return source_root.replace(/[\\/]$/,'')+(source_root.includes('\\')?'\\'+relative.replaceAll('/','\\'):'/'+relative);
 }
-export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reuse, separate, remove: removeSong, cancel, disabled, online, api, workspace, setWorkspace, annotated, previewScore, alignLyrics, sendStory, refreshJobs, analyze }: {
+export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reuse, separate, remove: removeSong, cancel, disabled, online, api, workspace, setWorkspace, annotated, previewScore, alignLyrics, sendStory, refreshJobs, analyze, hasPlayer, songToReveal, onRevealDone }: {
+    hasPlayer:boolean;
+    songToReveal:{source:string;workspace:string}|null;
+    onRevealDone:()=>void;
     analyze:(job:SongJob,index:number,title:string)=>void;
     base:string;
     alignLyrics:(job:SongJob,index:number,title:string)=>void;
@@ -90,7 +99,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     separate: (job: SongJob, index: number) => Promise<void>;
     disabled: boolean;
     reuse: (job: SongJob, index: number, title: string, action: 'cover' | 'remix' | 'score' | 'lyrics' | 'reuse') => void;
-    save: (id: string, index: number, title: string, group: string, notes?: string) => Promise<void>;
+    save: (id:string,index:number,edit:SongEdit)=>Promise<SongJob>;
     refreshJobs: () => Promise<void>;
     jobs: SongJob[];
     media: (url: string, name: string, download?: boolean, queue?:PlaybackTrack[]) => Promise<void>;
@@ -98,10 +107,18 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const [audioEdit,setAudioEdit]=useState<{job:SongJob;index:number;title:string}|null>(null);
     const [imports,setImports]=useState<SongJob[]>([]);
     const [archivedJobs,setArchivedJobs]=useState<SongJob[]>([]);
+    const playingSource=recordingSource(useContext(PlaybackContext)??'');
     const playedSources=useContext(PlaybackHistoryContext);
     const [importError,setImportError]=useState('');
-    const [search,setSearch]=useState('');
+    const [search,setSearch]=useDraft('musicCollections:search','');
     const [listRevision,reloadLists]=useState(0);
+    const retryTimer=useRef<number|undefined>(undefined);
+    function retryLists(){
+        if(retryTimer.current!==undefined)return;
+        retryTimer.current=window.setTimeout(()=>{retryTimer.current=undefined;reloadLists(value=>value+1);},5000);
+    }
+    useEffect(()=>()=>clearTimeout(retryTimer.current),[]);
+    const catalogRevision=useContext(MusicRevisionContext)?.catalog;
     const [loadedScope,setLoadedScope]=useState<string|null>(null);
     const displayedScope=useRef<string|null>(null);
     const scope=workspace!==null?'?workspace='+encodeURIComponent(workspace):search.trim()?'':null;
@@ -116,14 +133,14 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
             try{
                 const rows=await api(path,options);
                 if(!controller.signal.aborted)apply(rows);
-            }catch(e){if(!controller.signal.aborted)setImportError(String(e));}
+            }catch(e){if(!controller.signal.aborted){setImportError(String(e));retryLists();}}
         };
         void Promise.all([
             load('/v1/music/imports'+scope+(scope?'&':'?')+'metadata_only=true',setImports),
             load('/v1/music/library'+scope,setArchivedJobs)
         ]).then(()=>{if(!controller.signal.aborted)setLoadedScope(scope);});
         return ()=>controller.abort();
-    },[online,scope,listRevision]);
+    },[online,scope,listRevision,catalogRevision]);
     const songsLoading=scope!==null&&(!online||loadedScope!==scope);
     const jobs=useMemo(()=>{
         const latest=new Map<string,SongJob>();
@@ -165,13 +182,11 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         window.addEventListener('song-lyrics-changed',reload);
         return ()=>{alive=false;window.removeEventListener('song-lyrics-changed',reload);};
     },[online]);
-    async function save(id:string,index:number,title:string,group:string,notes?:string){
-        await saveSong(id,index,title,group,notes);
-        if(archivedJobs.some(job=>job.id===id)){const updated=await api('/v1/jobs/'+id);setArchivedJobs(current=>current.map(job=>job.id===id?updated:job));}
-        if(imports.some(job=>job.id===id)){
-            const updated=await api('/v1/jobs/'+id);
-            setImports(current=>current.map(job=>job.id===id?updated:job));
-        }
+    async function save(id:string,index:number,edit:SongEdit){
+        const updated=await saveSong(id,index,edit);
+        const replace=(songs:SongJob[])=>songs.map(song=>song.id===id?updated:song);
+        setArchivedJobs(replace);
+        setImports(replace);
     }
     async function remove(job:SongJob,index:number,mode:SongDeleteMode){
         await removeSong(job,index,mode);
@@ -179,21 +194,28 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         setImports(current=>current.filter(song=>song.id!==job.id));
     }
     const [workspaceCatalog,setWorkspaceCatalog]=useState<WorkspaceSummary[]|null>(null);
-    const [collectionKind,setCollectionKind]=useState<'workspace'|'album'>('workspace');
+    const [savedKind,setCollectionKind]=useDraft<'workspace'|'album'>('musicCollections:kind','workspace',v=>v==='workspace'||v==='album');
+    const collectionKind=workspace===''?'workspace':savedKind;
     const collectionId=useId();
-    function switchCollection(kind:'workspace'|'album'){setCollectionKind(kind);openWorkspace(null);setSearch('');}
+    function switchCollection(kind:'workspace'|'album'){setCollectionKind(kind);openWorkspace(null);}
     const [albumCatalog,setAlbumCatalog]=useState<{name:string;title:string;count:number;created?:number;updated?:number|null}[]>([]);
     const [collectionMarks,setCollectionMarks]=useState<Record<string,CollectionMark>>({});
     const [collectionBusy,setCollectionBusy]=useState(false);
-    const [collectionFavoritesOnly,setCollectionFavoritesOnly]=useState(false);
-    const [collectionOrder,setCollectionOrder]=useState('rating-high');
+    const [collectionFavoritesOnly,setCollectionFavoritesOnly]=useDraft('musicCollections:favoritesOnly',false);
+    const [collectionOrder,setCollectionOrder]=useDraft<string>('musicCollections:order','rating-high',v=>workspaceSortOptions.some(([value])=>value===v));
     const markOf=(name:string)=>collectionMarks[`${collectionKind}:${name}`]||{rating:0,favorite:false};
-    async function loadCollections(){
-        const [albums,marks]=await Promise.all([api('/v1/music/albums'),api('/v1/music/collections/annotations')]);
+    async function loadCollections(signal?:AbortSignal){
+        const [albums,marks]=await Promise.all([api('/v1/music/albums',{signal}),api('/v1/music/collections/annotations',{signal})]);
+        if(signal?.aborted)return;
         setAlbumCatalog(Array.isArray(albums)?albums:[]);
         setCollectionMarks(Object.fromEntries((marks.annotations||[]).map((m:CollectionMark&{kind:string;name:string})=>[`${m.kind}:${m.name}`,{rating:m.rating,favorite:m.favorite}])));
     }
-    useEffect(()=>{if(online)void loadCollections().catch(e=>setWorkspaceError(String(e)));},[online,listRevision]);
+    useEffect(()=>{
+        if(!online)return;
+        const controller=new AbortController();
+        void loadCollections(controller.signal).catch(e=>{if(!controller.signal.aborted){setWorkspaceError(String(e));retryLists();}});
+        return ()=>controller.abort();
+    },[online,listRevision,catalogRevision]);
     async function markCollection(name:string,value:Partial<CollectionMark>){
         if(collectionBusy||disabled)return;setCollectionBusy(true);setError('');
         try{const result=await api(`/v1/music/collections/${collectionKind}/annotation`,{method:'PATCH',body:JSON.stringify({name,...value})});setCollectionMarks(old=>({...old,[`${collectionKind}:${name}`]:result}));}
@@ -201,7 +223,12 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     }
     const [albumSongs,setAlbumSongs]=useState<AlbumSong[]>([]);
     const [albumLoading,setAlbumLoading]=useState(true);
-    const [songSearch,setSongSearch]=useState('');
+    const [songSearches,setSongSearches]=useDraft<Record<string,string>>('musicSongs:searchByWorkspace',{},v=>
+        !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(value=>typeof value==='string'));
+    const songSearch=workspace!==null&&Object.hasOwn(songSearches,workspace)?songSearches[workspace]:'';
+    function setSongSearch(value:string,name=workspace){
+        if(name!==null)setSongSearches(previous=>({...previous,[name]:value}));
+    }
     const translationSequence=useRef(0);
     const notesSequence=useRef(0);
     const [selectedSong,setSelectedSong]=useState<{jobId:string;index:number;translationRequest?:TranslationRequest;notesRequest?:number}|null>(null);
@@ -224,29 +251,32 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         const controller=new AbortController();
         api('/v1/music/workspaces?summary=true',{signal:controller.signal}).then(rows=>{
             if(!controller.signal.aborted){setWorkspaceCatalog(rows);setWorkspaceError('');}
-        }).catch(e=>{if(!controller.signal.aborted)setWorkspaceError(String(e));});
+        }).catch(e=>{if(!controller.signal.aborted){setWorkspaceError(String(e));retryLists();}});
         return ()=>controller.abort();
-    },[online,listRevision,workspace,recentMusic]);
+    },[online,listRevision,workspace,recentMusic,catalogRevision]);
     useEffect(()=>{
         if(!online||!workspace){setAlbumSongs([]);setAlbumLoading(false);return;}
-        let cancelled=false;setAlbumLoading(true);
-        api(`/v1/music/workspaces/${encodeURIComponent(workspace)}/songs`).then(songs=>{if(!cancelled){setAlbumSongs(songs);setWorkspaceError('');}}).catch(e=>{if(!cancelled)setWorkspaceError(String(e));}).finally(()=>{if(!cancelled)setAlbumLoading(false);});
+        let cancelled=false;
+        api(`/v1/music/workspaces/${encodeURIComponent(workspace)}/songs`).then(songs=>{if(!cancelled){setAlbumSongs(songs);setWorkspaceError('');}}).catch(e=>{if(!cancelled){setWorkspaceError(String(e));retryLists();}}).finally(()=>{if(!cancelled)setAlbumLoading(false);});
         return()=>{cancelled=true;};
-    },[workspace,online,listRevision]);
-    const [tagFilter,setTagFilter]=useState('*');
-    const [ratingFilter,setRatingFilter]=useState('*');
-    const [favoritesOnly,setFavoritesOnly]=useState(false);
-    const [scoresOnly,setScoresOnly]=useState(false);
-    const [audioOnly,setAudioOnly]=useState(false);
-    const [languageFilter,setLanguageFilter]=useState('*');
-    const [dateOrder,setDateOrder]=useState('name-asc');
-    const [languageOverrides,setLanguageOverrides]=useState<Record<string,string>>({});
+    },[workspace,online,listRevision,catalogRevision]);
+    const [tagFilter,setTagFilter]=useDraft<string>('musicSongs:tag','*',v=>v==='*'||v==='original'||v==='vocals'||v==='instrumental');
+    const [ratingFilter,setRatingFilter]=useDraft<string>('musicSongs:rating','*',v=>v==='*'||(typeof v==='string'&&/^[1-5]$/.test(v)));
+    const [favoritesOnly,setFavoritesOnly]=useDraft('musicSongs:favoritesOnly',false);
+    const [scoresOnly,setScoresOnly]=useDraft('musicSongs:scoresOnly',false);
+    const [audioOnly,setAudioOnly]=useDraft('musicSongs:audioOnly',false);
+    const [languageFilter,setLanguageFilter]=useDraft<string>('musicSongs:language','*',v=>v==='*'||songLanguageOptions.some(([value])=>value===v));
+    const [dateOrder,setDateOrder]=useDraft<string>('musicSongs:order','name-asc',v=>songSortOptions.some(([value])=>value===v));
+    const [languageOverrides,setLanguageOverrides]=useState<Record<string,{value:string;revision?:number}>>({});
     const [backfillingLanguages,setBackfillingLanguages]=useState(false);
     const [languageNotice,setLanguageNotice]=useState('');
-    const languageOf=(job:SongJob,index:number)=>languageOverrides[`${job.id}:${index}`]||job.song_languages?.[String(index)]||'und';
+    const languageOf=(job:SongJob,index:number)=>{
+        const local=languageOverrides[`${job.id}:${index}`];
+        return (local&&local.revision===catalogRevision?local.value:job.song_languages?.[String(index)])||'und';
+    };
     async function saveLanguage(job:SongJob,index:number,language:string|null){
         const result=await api(`/v1/music/jobs/${encodeURIComponent(job.id)}/songs/${index}/language`,{method:'PUT',body:JSON.stringify({language})});
-        setLanguageOverrides(old=>({...old,[`${job.id}:${index}`]:result.language}));
+        setLanguageOverrides(old=>({...old,[`${job.id}:${index}`]:{value:result.language,revision:catalogRevision}}));
     }
     async function backfillLanguages(){
         if(backfillingLanguages||!online)return;
@@ -295,7 +325,14 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
         finally{setRefreshingWorkspaces(false);}
     }
     async function renameWorkspace(oldName:string,newName:string){
-        const result=await api('/v1/music/workspaces/rename',{method:'POST',body:JSON.stringify({old_name:oldName,new_name:newName})});
+        const result:{name:string}=await api('/v1/music/workspaces/rename',{method:'POST',body:JSON.stringify({old_name:oldName,new_name:newName})});
+        if(oldName!==result.name&&Object.hasOwn(songSearches,oldName)){
+            setSongSearches(previous=>{
+                const renamed={...previous,[result.name]:previous[oldName]};
+                delete renamed[oldName];
+                return renamed;
+            });
+        }
         if(workspace===oldName)setWorkspace(result.name);
         reloadLists(n=>n+1);
         await refreshJobs();
@@ -342,13 +379,15 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const labels: Record<string, string> = { queued: t("排队中"), running: t("生成中"), succeeded: t("已生成"), failed: t("生成失败"), cancelled: t("已取消") };
     const albumKeys=new Set(albumSongs.map(song=>`${song.job_id}:${song.song_index}`));
     const inScope=(job:SongJob,index:number)=>collectionKind==='workspace'||(!albumLoading&&albumKeys.has(`${job.id}:${index}`));
+    const sortableSong=({job,index}:{job:SongJob;index:number})=>({title:songTitle(job,index),created:job.created,
+        rating:job.song_annotations?.[String(index)]?.rating,track_number:job.song_metadata?.[String(index)]?.track_number});
     const entries=music.flatMap(job=>Array.from({length:job.result?.files.length||Number(job.request.count)||1},(_,index)=>({job,index}))).filter(({job,index})=>!job.deleted_indices?.includes(index)&&(workspace===null||songWorkspace(job,index)===workspace))
-        .sort((a,b)=>compareMusicItems({title:songTitle(a.job,a.index),created:a.job.created,rating:a.job.song_annotations?.[String(a.index)]?.rating},{title:songTitle(b.job,b.index),created:b.job.created,rating:b.job.song_annotations?.[String(b.index)]?.rating},dateOrder));
+        .sort((a,b)=>compareMusicItems(sortableSong(a),sortableSong(b),dateOrder));
     const tracks=entries.map(({job,index})=>({
         file:job.result?.files[index],created:job.created,inScope:inScope(job,index),
         hasScore:!!job.result?.scores?.some(score=>score.audio_index===index),title:songTitle(job,index),
         lyrics:workspace===null&&search.trim()?recordingLyrics(job.request,index):'',
-        matchesSearch:matchesSearch(job,index)&&(languageFilter==='*'||languageOf(job,index)===languageFilter),
+        matchesQuery:matchesSearch(job,index),language:languageOf(job,index),
         annotation:job.song_annotations?.[String(index)],
         group:songWorkspace(job,index),
         tag:job.request.operation==='separate'?(job.result?.files[index]?.tag||(index===0?'vocals':'instrumental')):'original'
@@ -356,12 +395,38 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
     const workspaceQuery=search.trim().toLocaleLowerCase();
     const matchesWorkspaceName=(name:string)=>(name||t('未分组')).toLocaleLowerCase().includes(workspaceQuery);
     const matchingGroups=new Set(workspaceQuery?tracks.filter(track=>track.title.toLocaleLowerCase().includes(workspaceQuery)||track.lyrics.toLocaleLowerCase().includes(workspaceQuery)).map(track=>track.group):[]);
-    const visibleCount=tracks.filter(track=>track.inScope&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).length;
+    const visibleTracks=tracks.filter(track=>track.inScope&&track.group===workspace&&track.matchesQuery
+        &&(languageFilter==='*'||track.language===languageFilter)&&(tagFilter==='*'||track.tag===tagFilter)
+        &&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&matchesAnnotation(track.annotation));
+    const visibleCount=visibleTracks.length;
     const unfiltered=!songSearch.trim()&&!audioOnly&&!scoresOnly&&!favoritesOnly&&tagFilter==='*'&&ratingFilter==='*'&&languageFilter==='*';
     const catalogCount=collectionKind==='workspace'?workspaceCatalog?.find(w=>w.name===workspace)?.count:albumCatalog.find(a=>a.name===workspace)?.count;
     const displayedCount=songsLoading||(collectionKind==='album'&&albumLoading)?(unfiltered?catalogCount:undefined):visibleCount;
-    const playbackQueue=tracks.filter(track=>track.inScope&&track.file&&track.matchesSearch&&(!audioOnly||!!track.file)&&(!scoresOnly||track.hasScore)&&track.group===workspace&&(tagFilter==='*'||track.tag===tagFilter)&&matchesAnnotation(track.annotation)).map(track=>({url:track.file!.url,name:track.title,songDefault:true}));
-    function openWorkspace(name:string|null,fromList=false){setAlbumLoading(!!name);setAlbumSongs([]);setSelectedSong(null);setWorkspace(name);setSongSearch(fromList?search:'');setError('');setTagFilter('*');setRatingFilter('*');setFavoritesOnly(false);setScoresOnly(false);setAudioOnly(false);setLanguageFilter('*');setCreating(false);}
+    const playbackQueue=visibleTracks.flatMap(track=>track.file?[{url:track.file.url,name:track.title,songDefault:true}]:[]);
+    function openWorkspace(name:string|null,fromList=false){
+        setAlbumLoading(!!name);setAlbumSongs([]);setSelectedSong(null);setWorkspace(name);
+        if(fromList&&search.trim())setSongSearch(search,name);
+        setError('');setCreating(false);
+    }
+    useEffect(()=>{
+        if(!songToReveal)return;
+        if(workspace!==songToReveal.workspace){
+            setCollectionKind('workspace');
+            openWorkspace(songToReveal.workspace);
+            return;
+        }
+        if(songsLoading||(collectionKind==='album'&&albumLoading))return;
+        if(revealSongCard(songToReveal.source)){onRevealDone();return;}
+        const track=tracks.find(item=>item.file?.url===songToReveal.source);
+        if(!track){setError(importError||t('歌曲已移出列表'));onRevealDone();return;}
+        if(!track.inScope)setCollectionKind('workspace');
+        if(!track.matchesQuery)setSongSearch('');
+        if(languageFilter!=='*'&&track.language!==languageFilter)setLanguageFilter('*');
+        if(tagFilter!=='*'&&track.tag!==tagFilter)setTagFilter('*');
+        if(scoresOnly&&!track.hasScore)setScoresOnly(false);
+        if(favoritesOnly&&!track.annotation?.favorite)setFavoritesOnly(false);
+        if(ratingFilter!=='*'&&(track.annotation?.rating??0)!==Number(ratingFilter))setRatingFilter('*');
+    });
     const collectionEntries=(collectionKind==='album'?albumCatalog:(workspaceCatalog??[]).map(w=>({...w,title:w.name||t('未分组'),created:undefined})))
         .filter(item=>(!collectionFavoritesOnly||markOf(item.name).favorite)&&(matchesWorkspaceName(item.name)||item.title.toLocaleLowerCase().includes(workspaceQuery)||matchingGroups.has(item.name)))
         .sort((a,b)=>compareMusicItems({...a,...markOf(a.name),created:collectionKind==='workspace'?a.updated??0:a.created},{...b,...markOf(b.name),created:collectionKind==='workspace'?b.updated??0:b.created},collectionOrder));
@@ -402,7 +467,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
             const titles = job.request.song_titles as string[] | undefined;
             const group = songWorkspace(job,index);
             const isStem=job.request.operation==='separate';
-            const isCover=isCoverSong(job,index);
+            const trackNumber=job.song_metadata?.[String(index)]?.track_number??0;
             const batchCount=job.result?.files.length || Number(job.request.count) || 1;
             const cancelLabel=job.status==='running' ? (batchCount>1?t('中止本批次'):t('中止')) : (batchCount>1?t('取消本批次'):t('取消'));
             const tag=isStem?(file?.tag || (index===0?'vocals':'instrumental')):'original';
@@ -414,13 +479,22 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
             const hasAlignedLyrics=job.lyrics_indices?.includes(index);
             const score = job.result?.scores?.find(item=>item.audio_index===index);
             if(scoresOnly&&!score)return null;
-            return <article className={'music-song'+(selectedSong?.jobId===job.id && selectedSong.index===index?' selected':'')} key={`${job.id}-${index}`} tabIndex={0} aria-label={t('查看歌曲详情：{0}',title)} aria-current={selectedSong?.jobId===job.id && selectedSong.index===index?'true':undefined} onClick={e=>{
+            const isPlaying=!!file&&file.url===playingSource;
+            return <article id={file?songCardId(file.url):undefined} className={'music-song'+(selectedSong?.jobId===job.id && selectedSong.index===index?' selected':'')+(isPlaying?' is-playing':'')} key={`${job.id}-${index}`} tabIndex={0} aria-label={t('查看歌曲详情：{0}',title)} aria-current={selectedSong?.jobId===job.id && selectedSong.index===index?'true':undefined} onClick={e=>{
                 const target=e.target as Element;
                 if(!e.currentTarget.contains(target) || (!target.closest('[data-select-song]') && target.closest('button,a,input,textarea,select,[contenteditable],[role="menu"],[role="menuitem"]')))return;
                 setSelectedSong({jobId:job.id,index});
-            }} onKeyDown={e=>{if(e.target===e.currentTarget && (e.key==='Enter' || e.key===' ')){e.preventDefault();setSelectedSong({jobId:job.id,index});}}}><div className="music-song-heading"><SongTitle tag={!isStem?(isCover?'Cover':t('原曲')):undefined} title={title} unplayed={!!file&&!job.played_indices?.includes(index)&&!playedSources.has(file.url)} disabled={disabled||saving} save={name=>save(job.id,index,name,group)} onError={setError}/><div className="song-heading-actions">{file&&<button type="button" className={'song-favorite '+(annotation.favorite?'favorited':'')} disabled={disabled||annotationBusy} aria-pressed={annotation.favorite} aria-label={annotation.favorite?t('已收藏'):t('收藏')} title={annotation.favorite?t('已收藏'):t('收藏')} onClick={()=>setAnnotation(job.id,index,annotation.rating,!annotation.favorite)}><Heart size={16} fill={annotation.favorite?'currentColor':'none'}/></button>}{job.status==='succeeded'?<SongMoreMenu>{file&&<><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>setAudioEdit({job,index,title})}><Scissors size={14}/>{t("编辑音频")}</button><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>analyze(job,index,title)}><ListMusic size={14}/>{t('自动分析')}</button><RevealFileButton path={file.path}/><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>alignLyrics(job,index,title)}><ListMusic size={14}/>{t("歌词对齐")}</button><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>sendStory(job,index,title)}><Send size={14}/>{t("发送到分镜管理")}</button></>}{!isStem && <><button role="menuitem" className="button light" title={t("从原音频提取旋律，换风格生成翻唱版本")} disabled={!file} onClick={() => reuse(job, index, title, 'cover')}><Mic2 size={14}/>Cover</button><button role="menuitem" className="button light" title={t("从原音频提取旋律与和弦，修改风格进行改编")} disabled={!file} onClick={() => reuse(job, index, title, 'remix')}><Shuffle size={14}/>Remix</button><button role="menuitem" className="button light" disabled={!file || !job.result?.scores?.some(s => s.audio_index === index)} title={t("编辑已保存的旋律、节奏与和弦")} onClick={() => reuse(job, index, title, 'score')}><Pencil size={14}/>{t("改曲")}</button><button role="menuitem" className="button light" disabled={!file} onClick={() => reuse(job, index, title, 'lyrics')}><FilePenLine size={14}/>{t("改词")}</button><button role="menuitem" className="text-button" onClick={() => reuse(job, index, title, 'reuse')}><Copy size={14}/>{t("复用参数")}</button><button role="menuitem" className="button light" disabled={disabled || !file || job.status!=='succeeded' || pending || !!separating} onClick={async()=>{setSeparating(job.id+':'+index);setError('');try{await separate(job,index);}catch(e){setError(String(e));}finally{setSeparating('');}}}><Split size={14}/>{pending?t('分离中'):t('人声分离')}</button></>}{file&&<button type="button" role="menuitem" className="button light" onClick={() => media(file.url, `${title.replace(/[<>:"/\\|?*]/g, '_')}${file.path.match(/\.[^.\\/]+$/)?.[0]||'.wav'}`, true)}><Download size={14}/>{t("下载")}</button>}<SongMoveMenu groups={groups} current={group} disabled={disabled||saving} move={async target=>{setSaving(true);setError('');try{await save(job.id,index,title,target);}catch(e){setError(String(e));}finally{setSaving(false);}}}/>{workspace&&!albumLoading&&(albumSongs.some(song=>song.job_id===job.id&&song.song_index===index)
+            }} onKeyDown={e=>{
+                if(e.target!==e.currentTarget)return;
+                const startWithSpace=!hasPlayer&&isPlaybackSpace(e.nativeEvent);
+                if(e.key!=='Enter'&&!startWithSpace)return;
+                e.preventDefault();
+                if(e.repeat)return;
+                setSelectedSong({jobId:job.id,index});
+                if(startWithSpace&&file)void media(file.url,title,false,playbackQueue);
+            }}><div className="music-song-heading"><SongTitle trackNumber={trackNumber} title={title} unplayed={!!file&&!job.played_indices?.includes(index)&&!playedSources.has(file.url)} disabled={disabled||saving} save={(name,number)=>save(job.id,index,{...(name!==title&&{title:name}),...(number!==trackNumber&&{track_number:number})})} onError={setError}/><div className="song-heading-actions">{file&&<button type="button" className={'song-favorite '+(annotation.favorite?'favorited':'')} disabled={disabled||annotationBusy} aria-pressed={annotation.favorite} aria-label={annotation.favorite?t('已收藏'):t('收藏')} title={annotation.favorite?t('已收藏'):t('收藏')} onClick={()=>setAnnotation(job.id,index,annotation.rating,!annotation.favorite)}><Heart size={16} fill={annotation.favorite?'currentColor':'none'}/></button>}{job.status==='succeeded'?<SongMoreMenu>{file&&<><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>setAudioEdit({job,index,title})}><Scissors size={14}/>{t("编辑音频")}</button><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>analyze(job,index,title)}><ListMusic size={14}/>{t('自动分析')}</button><RevealFileButton path={file.path}/><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>alignLyrics(job,index,title)}><ListMusic size={14}/>{t("歌词对齐")}</button><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>sendStory(job,index,title)}><Send size={14}/>{t("发送到分镜管理")}</button></>}{!isStem && <><button role="menuitem" className="button light" title={t("从原音频提取旋律，换风格生成翻唱版本")} disabled={!file} onClick={() => reuse(job, index, title, 'cover')}><Mic2 size={14}/>Cover</button><button role="menuitem" className="button light" title={t("从原音频提取旋律与和弦，修改风格进行改编")} disabled={!file} onClick={() => reuse(job, index, title, 'remix')}><Shuffle size={14}/>Remix</button><button role="menuitem" className="button light" disabled={!file || !job.result?.scores?.some(s => s.audio_index === index)} title={t("编辑已保存的旋律、节奏与和弦")} onClick={() => reuse(job, index, title, 'score')}><Pencil size={14}/>{t("改曲")}</button><button role="menuitem" className="button light" disabled={!file} onClick={() => reuse(job, index, title, 'lyrics')}><FilePenLine size={14}/>{t("改词")}</button><button role="menuitem" className="text-button" onClick={() => reuse(job, index, title, 'reuse')}><Copy size={14}/>{t("复用参数")}</button><button role="menuitem" className="button light" disabled={disabled || !file || job.status!=='succeeded' || pending || !!separating} onClick={async()=>{setSeparating(job.id+':'+index);setError('');try{await separate(job,index);}catch(e){setError(String(e));}finally{setSeparating('');}}}><Split size={14}/>{pending?t('分离中'):t('人声分离')}</button></>}{file&&<button type="button" role="menuitem" className="button light" onClick={() => media(file.url, `${title.replace(/[<>:"/\\|?*]/g, '_')}${file.path.match(/\.[^.\\/]+$/)?.[0]||'.wav'}`, true)}><Download size={14}/>{t("下载")}</button>}<SongMoveMenu groups={groups} current={group} disabled={disabled||saving} move={async target=>{setSaving(true);setError('');try{await save(job.id,index,{title,group:target});}catch(e){setError(String(e));}finally{setSaving(false);}}}/>{workspace&&!albumLoading&&(albumSongs.some(song=>song.job_id===job.id&&song.song_index===index)
   ?<button type="button" role="menuitem" disabled={disabled||saving} onClick={()=>{void toggleAlbumSong(job.id,index,false);}}><Disc3 size={14}/>{t('移除专辑')}</button>
-  :<button type="button" role="menuitem" disabled={disabled||saving} onClick={()=>{void toggleAlbumSong(job.id,index,true);}}><Disc3 size={14}/>{t('加入专辑')}</button>)}<button type="button" role="menuitem" className="button light" disabled={disabled} onClick={()=>setSelectedSong({jobId:job.id,index,notesRequest:++notesSequence.current})}><Pencil size={14}/>{t('编辑说明／备注')}</button><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>setSelectedSong({jobId:job.id,index,translationRequest:{id:++translationSequence.current,kind:'add'}})}><Plus size={14}/>{t('添加歌词翻译')}</button><button type="button" role="menuitem" className="button light song-trash" disabled={disabled || !!deleting || saving} onClick={()=>{setPendingDelete({job,index});setDeleteError('');}}><Trash2 size={14}/>{t('删除歌曲')}</button></SongMoreMenu>:<span className={`song-state ${job.status}`}>{['running', 'queued'].includes(job.status) && <Loader2 size={12} className={job.status === 'running' ? 'spin' : ''}/>} {isStem && job.status==='running' ? t('分离中') : labels[job.status] || job.status}</span>}</div></div>{isStem&&<div className="song-tags"><span className={'song-tag '+tag}>{t(tag==='vocals'?'人声':'伴奏')}</span><span className="muted">{t('来源：{0}',String(job.request.source_title || ''))}</span></div>}{job.error && job.status!=='cancelled' && <p className="song-error" title={job.error}>{job.error}</p>}{!file&&!!job.request.import_source&&<div className="actions"><button type="button" className="button light" disabled><Play size={14}/>{t('播放')}</button><span className="muted">{t('未找到本地音频，无法播放或 Cover')}</span></div>}{file && <div className="actions"><button type="button" className="button light" data-select-song onClick={() => media(file.url, title, false, playbackQueue)}><PlaybackMark source={file.url} label={t("播放")}/></button>{score && <SongMoreMenu label={t('歌谱')} icon={<ListMusic size={14}/>}><button type="button" role="menuitem" className="button light" onClick={()=>previewScore(score.url)}><ListMusic size={14}/>{t('预览')}</button><button type="button" role="menuitem" className="button light" onClick={()=>media(score.url+'?download=true',`${title.replace(/[<>:"/\\|?*]/g,'_')}.abc`,true).catch(error=>setError(String(error)))}><Download size={14}/>{t('下载')}</button><RevealFileButton path={score.path}/></SongMoreMenu>}{hasAlignedLyrics&&<button className="button light" disabled={!online} onClick={()=>alignLyrics(job,index,title)}><ListMusic size={14}/>{t("歌词")}</button>}</div>}<div className="song-card-footer">
+  :<button type="button" role="menuitem" disabled={disabled||saving} onClick={()=>{void toggleAlbumSong(job.id,index,true);}}><Disc3 size={14}/>{t('加入专辑')}</button>)}<button type="button" role="menuitem" className="button light" disabled={disabled} onClick={()=>setSelectedSong({jobId:job.id,index,notesRequest:++notesSequence.current})}><Pencil size={14}/>{t('编辑说明／备注')}</button><button type="button" role="menuitem" className="button light" disabled={!online} onClick={()=>setSelectedSong({jobId:job.id,index,translationRequest:{id:++translationSequence.current,kind:'add'}})}><Plus size={14}/>{t('添加歌词翻译')}</button><button type="button" role="menuitem" className="button light song-trash" disabled={disabled || !!deleting || saving} onClick={()=>{setPendingDelete({job,index});setDeleteError('');}}><Trash2 size={14}/>{t('删除歌曲')}</button></SongMoreMenu>:<span className={`song-state ${job.status}`}>{['running', 'queued'].includes(job.status) && <Loader2 size={12} className={job.status === 'running' ? 'spin' : ''}/>} {isStem && job.status==='running' ? t('分离中') : labels[job.status] || job.status}</span>}</div></div>{isStem&&<div className="song-tags"><span className={'song-tag '+tag}>{t(tag==='vocals'?'人声':'伴奏')}</span><span className="muted">{t('来源：{0}',String(job.request.source_title || ''))}</span></div>}{job.error && job.status!=='cancelled' && <p className="song-error" title={job.error}>{job.error}</p>}{!file&&!!job.request.import_source&&<div className="actions"><button type="button" className="button light" disabled><Play size={14}/>{t('播放')}</button><span className="muted">{t('未找到本地音频，无法播放或 Cover')}</span></div>}{file && <div className="actions"><button type="button" className="button light" data-select-song data-playback-trigger onClick={() => media(file.url, title, false, playbackQueue)}><PlaybackMark source={file.url} label={t("播放")} recording/></button>{score && <SongMoreMenu label={t('歌谱')} icon={<ListMusic size={14}/>}><button type="button" role="menuitem" className="button light" onClick={()=>previewScore(score.url)}><ListMusic size={14}/>{t('预览')}</button><button type="button" role="menuitem" className="button light" onClick={()=>media(score.url+'?download=true',`${title.replace(/[<>:"/\\|?*]/g,'_')}.abc`,true).catch(error=>setError(String(error)))}><Download size={14}/>{t('下载')}</button><RevealFileButton path={score.path}/></SongMoreMenu>}{hasAlignedLyrics&&<button className="button light" disabled={!online} onClick={()=>alignLyrics(job,index,title)}><ListMusic size={14}/>{t("歌词")}</button>}</div>}<div className="song-card-footer">
                 <span className="song-card-badges">
                     <span className="song-language-badge">{songLanguageName(languageOf(job,index))}</span>
                     {hasAlignedLyrics&&<abbr className="song-language-badge song-alignment-badge" title={t('歌词已对齐')}>{t('词')}</abbr>}
@@ -438,7 +512,7 @@ export function MusicSongs({ base, jobs: nativeJobs, media, save: saveSong, reus
             {createError&&<p className="song-error" role="alert">{createError}</p>}
         </form>
     </Dialog>}
-    {selectedSong && selectedJob && workspace!==null && <SongDetails key={`${selectedJob.id}-${selectedSong.index}`} job={selectedJob} index={selectedSong.index} workspaceName={songWorkspace(selectedJob,selectedSong.index)||t('未分组')} language={languageOf(selectedJob,selectedSong.index)} onSaveLanguage={value=>saveLanguage(selectedJob,selectedSong.index,value)} title={songTitle(selectedJob,selectedSong.index)} translationRequest={selectedSong.translationRequest} notesRequest={selectedSong.notesRequest} disabled={disabled} onSaveNotes={notes=>save(selectedJob.id,selectedSong.index,songTitle(selectedJob,selectedSong.index),songWorkspace(selectedJob,selectedSong.index),notes)} sourceJob={jobs.find(job=>job.id===selectedJob.request.source_job_id)} onClose={()=>setSelectedSong(null)} api={api} onPlaySource={(url,title)=>{void media(url,title,false,[{url,name:title}]);}}/>}
+    {selectedSong && selectedJob && songWorkspace(selectedJob,selectedSong.index)===workspace && <SongDetails key={`${selectedJob.id}-${selectedSong.index}`} job={selectedJob} index={selectedSong.index} workspaceName={songWorkspace(selectedJob,selectedSong.index)||t('未分组')} language={languageOf(selectedJob,selectedSong.index)} onSaveLanguage={value=>saveLanguage(selectedJob,selectedSong.index,value)} title={songTitle(selectedJob,selectedSong.index)} translationRequest={selectedSong.translationRequest} notesRequest={selectedSong.notesRequest} disabled={disabled} onSaveType={song_type=>save(selectedJob.id,selectedSong.index,{song_type})} onSaveNotes={notes=>save(selectedJob.id,selectedSong.index,{title:songTitle(selectedJob,selectedSong.index),group:songWorkspace(selectedJob,selectedSong.index),notes})} sourceJob={jobs.find(job=>job.id===selectedJob.request.source_job_id)} onClose={()=>setSelectedSong(null)} api={api} onPlaySource={(url,title,songJobId)=>{void media(url,title,false,[{url,name:title,songJobId}]);}}/>}
     {pendingDelete && <Dialog title={t('删除歌曲')} onClose={closeDeleteDialog} footer={<>
         <button type="button" className="button light" autoFocus disabled={!!deleting} onClick={closeDeleteDialog}>{t('取消')}</button>
         <button type="button" className="button light" disabled={disabled || !!deleting || saving} onClick={()=>void confirmDelete('record')}>{deleting==='record'&&<Loader2 className="spin" size={16}/>} {t('删除记录')}</button>

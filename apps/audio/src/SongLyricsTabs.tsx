@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState} from 'react';
+import {useContext, useEffect, useId, useRef, useState} from 'react';
 import {AutocompleteSelect, Dialog} from '@local-ai/ui';
 import {Copy, Loader2, Pencil, Plus, Trash2} from 'lucide-react';
 import {locale, t} from './i18n';
@@ -8,6 +8,8 @@ type Api = (path: string, options?: RequestInit) => Promise<any>;
 type Translation = {language: string; lyrics: string; created: number; updated: number};
 export type TranslationRequest = {id: number; kind: 'add' | 'edit'};
 type Action = {kind: 'add' | 'edit' | 'delete'; translation?: Translation};
+import {MusicRevisionContext} from './MusicRevisionContext';
+
 const languages = ['zh-cn', 'zh-tw', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'it', 'pt', 'ru', 'ar', 'th', 'vi', 'id', 'ms', 'hi', 'nl', 'pl', 'tr', 'uk'];
 
 function languageName(code: string) {
@@ -23,6 +25,7 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
     jobId: string; index: number; lyrics: string; api: Api; onCopy: (text: string) => Promise<void>; translationRequest?: TranslationRequest;
 }) {
     const id = useId();
+    const revision=useContext(MusicRevisionContext)?.lyrics;
     const sectionRef = useRef<HTMLElement>(null);
     const handledRequest = useRef<number | undefined>(undefined);
     const [notice, setNotice] = useState('');
@@ -38,18 +41,23 @@ export function SongLyricsTabs({jobId, index, lyrics, api, onCopy, translationRe
     const apiRef = useRef(api);
     apiRef.current = api;
     const route = '/v1/music/jobs/' + encodeURIComponent(jobId) + '/songs/' + index + '/lyric-translations';
+    useEffect(()=>{
+        setLoading(true);setTranslations([]);setActive('');setAction(null);setNotice('');
+    },[route]);
     useEffect(() => {
         const controller = new AbortController();
-        setLoading(true); setError(''); setTranslations([]); setActive(''); setAction(null); setNotice('');
+        setError('');
         apiRef.current(route, {signal: controller.signal}).then(data => {
-            if (!controller.signal.aborted) setTranslations(data.translations);
+            if (controller.signal.aborted)return;
+            setTranslations(data.translations);
+            setActive(current=>data.translations.some((item:Translation)=>item.language===current)?current:'');
         }).catch(error => {
             if (!controller.signal.aborted) setError(String(error));
         }).finally(() => {
             if (!controller.signal.aborted) setLoading(false);
         });
         return () => controller.abort();
-    }, [route, attempt]);
+    }, [route, attempt, revision]);
     useEffect(() => {
         if (!translationRequest || handledRequest.current === translationRequest.id || loading || error) return;
         handledRequest.current = translationRequest.id;

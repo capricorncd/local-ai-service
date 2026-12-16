@@ -17,6 +17,7 @@ from .models import Config, ROOT
 from .process_tree import ProcessTree
 from .music_duration import AudioDurations, fill_import_duration
 from .music_workspace_dates import sync_workspace_updates
+from .music_names import inferred_song_type
 
 CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 AUDIO_EXTENSIONS = {'.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac', '.opus', '.aiff', '.wma'}
@@ -105,8 +106,12 @@ class Manager:
             db.execute('CREATE TABLE IF NOT EXISTS music_metadata (job_id TEXT, song_index INTEGER, title TEXT, group_name TEXT, PRIMARY KEY(job_id,song_index))')
             from .music_generation_models import init_generation_models
             init_generation_models(db)
-            if 'notes' not in {column['name'] for column in db.execute('PRAGMA table_info(music_metadata)')}:
-                db.execute("ALTER TABLE music_metadata ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+            metadata_columns = {column['name'] for column in db.execute('PRAGMA table_info(music_metadata)')}
+            for column, definition in (('notes', "TEXT NOT NULL DEFAULT ''"),
+                                       ('track_number', 'INTEGER NOT NULL DEFAULT 0 CHECK(track_number BETWEEN 0 AND 999)'),
+                                       ('song_type', "TEXT CHECK(song_type IN ('original','cover'))")):
+                if column not in metadata_columns:
+                    db.execute(f'ALTER TABLE music_metadata ADD COLUMN {column} {definition}')
             db.execute('CREATE TABLE IF NOT EXISTS music_workspaces (name TEXT PRIMARY KEY, created REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS music_album_songs (workspace_name TEXT NOT NULL, job_id TEXT NOT NULL, song_index INTEGER NOT NULL, position INTEGER NOT NULL, is_lead INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(workspace_name,job_id,song_index))')
             db.execute('CREATE UNIQUE INDEX IF NOT EXISTS music_album_one_lead ON music_album_songs(workspace_name) WHERE is_lead=1')
@@ -141,6 +146,8 @@ class Manager:
             from .music_languages import seed_languages
             seed_languages(db, missing_only=True)
             sync_workspace_updates(db)
+            from .music_revisions import init_music_revisions
+            init_music_revisions(db)
 
     def save(self, config):
         temp = self.config_path.with_suffix('.tmp')
@@ -191,6 +198,11 @@ class Manager:
         names = ('music', 'denoise', 'separation', 'sfx', 'tts', 'vc', 'auk', 'lyrics', 'asr', 'library')
         self.states = {name: {'status': 'checking', 'message': '正在检查配置'} for name in names}
         async def initialize():
+            from .audio_edit_lyrics import recover_backed_up_edits
+            try:
+                await asyncio.to_thread(recover_backed_up_edits, self)
+            except Exception as error:
+                self.log(f'Could not check historical lyric alignments: {error}')
             for name in names:
                 started = time.monotonic()
                 try:
@@ -198,6 +210,14 @@ class Manager:
                 except Exception as error:
                     self.states[name] = {'status': 'needs_config', 'message': str(error)}
                 self.log(f'startup check {name}: {time.monotonic() - started:.3f}s')
+            # The library may be on a network share. Keep model readiness independent of export time.
+            from .lyrics_versions import sync_existing_versions
+            from .song_lyrics_files import sync_existing_text
+            for sync in (sync_existing_versions, sync_existing_text):
+                try:
+                    await asyncio.to_thread(sync, self)
+                except Exception as error:
+                    self.log(f'Could not sync song files ({sync.__name__}): {error}')
         self.worker_task = asyncio.create_task(self.work())
         if background:
             # Publish the API before environment probes so the library is usable.
@@ -356,7 +376,7 @@ class Manager:
         # Load the library separately from the frequently polled generation queue.
         # Join annotations in bulk; thousands of imports must not open a DB per song.
         with connect(self.db_path) as db:
-            sql = """SELECT j.*, m.title AS saved_title, m.group_name, m.notes,
+            sql = """SELECT j.*, m.title AS saved_title, m.group_name, m.notes, m.track_number, m.song_type,
                 a.rating, a.favorite, p.played_at, l.language AS saved_language FROM jobs j
                 LEFT JOIN music_metadata m ON m.job_id=j.id AND m.song_index=0
                 LEFT JOIN music_annotations a ON a.job_id=j.id AND a.song_index=0
@@ -379,7 +399,8 @@ class Manager:
             obj['request'] = json.loads(row['request'])
             obj['result'] = json.loads(row['result']) if row['result'] else None
             self.apply_import_root_override(obj)
-            obj['song_metadata'] = {'0': {'title': row['saved_title'] or obj['request']['title'], 'group': row['group_name'] if row['group_name'] is not None else obj['request'].get('source_group', ''), 'notes': row['notes'] or ''}}
+            obj['song_metadata'] = {'0': {'title': row['saved_title'] or obj['request']['title'], 'group': row['group_name'] if row['group_name'] is not None else obj['request'].get('source_group', ''), 'notes': row['notes'] or '',
+                                          'track_number': row['track_number'] or 0, 'song_type': row['song_type'] or inferred_song_type(obj['request'], 0)}}
             obj['song_annotations'] = {'0': {'rating': row['rating'] or 0, 'favorite': bool(row['favorite'])}}
             obj['played_indices'] = [0] if row['played_at'] else []
             obj['lyrics_indices'] = [0] if obj['id'] in aligned_imports else []
@@ -410,14 +431,15 @@ class Manager:
             self.save_import_durations([(obj['id'], duration)])
         if obj['service'] == 'music':
             with (connect(self.db_path) if db is None else contextlib.nullcontext(db)) as db:
-                metadata = db.execute('SELECT song_index,title,group_name,notes FROM music_metadata WHERE job_id=?', (obj['id'],)).fetchall()
+                metadata = db.execute('SELECT song_index,title,group_name,notes,track_number,song_type FROM music_metadata WHERE job_id=?', (obj['id'],)).fetchall()
                 obj['deleted_indices'] = [r['song_index'] for r in db.execute('SELECT song_index FROM music_song_trash WHERE job_id=? ORDER BY song_index', (obj['id'],))]
                 obj['played_indices'] = [r['song_index'] for r in db.execute('SELECT song_index FROM music_playbacks WHERE job_id=?', (obj['id'],))]
                 obj['lyrics_indices'] = [r['song_index'] for r in db.execute(
                     ALIGNED_TRACKS_SQL.format(source_filter="json_extract(request, '$.source_job_id')=?") + " ORDER BY song_index", (obj['id'],))]
                 obj['song_annotations'] = {str(r['song_index']): {'rating': r['rating'], 'favorite': bool(r['favorite'])} for r in db.execute('SELECT song_index,rating,favorite FROM music_annotations WHERE job_id=?', (obj['id'],))}
                 obj['song_languages'] = {str(r['song_index']): r['language'] for r in db.execute('SELECT song_index,language FROM music_song_languages WHERE job_id=?', (obj['id'],))}
-            obj['song_metadata'] = {str(m['song_index']): {'title':m['title'], 'group':m['group_name'], 'notes':m['notes']} for m in metadata}
+            obj['song_metadata'] = {str(m['song_index']): {'title':m['title'], 'group':m['group_name'], 'notes':m['notes'],
+                                     'track_number':m['track_number'], 'song_type':m['song_type'] or inferred_song_type(obj['request'], m['song_index'])} for m in metadata}
             for m in metadata:
                 result = obj['result'] or {}
                 files = result.get('files', [])
@@ -550,7 +572,8 @@ class Manager:
                 continue
             titles = job['request'].get('song_titles') or []
             title = (job.get('song_metadata') or {}).get(str(index), {}).get('title') or files[index].get('title') or (titles[index] if index < len(titles) else job['request'].get('title')) or job['id']
-            result.append({'job_id': job['id'], 'song_index': index, 'title': title, 'position': entry['position'], 'is_lead': bool(entry['is_lead'])})
+            result.append({'job_id': job['id'], 'song_index': index, 'title': title, 'position': entry['position'],
+                           'track_number': job['song_metadata'].get(str(index), {}).get('track_number', 0), 'is_lead': bool(entry['is_lead'])})
         return result
 
     def set_music_album_song(self, name, job_id, index, *, included):
@@ -587,22 +610,36 @@ class Manager:
             db.execute('UPDATE music_album_songs SET is_lead=0 WHERE workspace_name=?', (name,))
         return self.music_album_songs(name)
 
-    def edit_song(self, job_id, index, title, group, notes=None):
+    def edit_song(self, job_id, index, title=None, group=None, notes=None, track_number=None, song_type=None):
         job = self.job(job_id)
+        update_title = title is not None and index in job.get('lyrics_indices', [])
         count = len((job['result'] or {}).get('files', [])) or job['request'].get('count') or 1
         if job['service'] != 'music' or index < 0 or index >= count or index in job.get('deleted_indices', []):
             raise HTTPException(404, '歌曲不存在')
         with connect(self.db_path) as db:
-            previous = (job.get('song_metadata') or {}).get(str(index), {}).get('group', job['request'].get('source_group', job['request'].get('workspace', '')))
+            db.execute('BEGIN IMMEDIATE')
+            current = db.execute('SELECT title, group_name FROM music_metadata WHERE job_id=? AND song_index=?', (job_id, index)).fetchone()
+            request = job['request']
+            previous = current['group_name'] if current else request.get('source_group', request.get('workspace', ''))
+            if group is None:
+                group = previous
+            if title is None:
+                files = (job['result'] or {}).get('files', [])
+                titles = request.get('song_titles') or []
+                title = (current['title'] if current else None) or (files[index].get('title') if index < len(files) else None) or (titles[index] if index < len(titles) else request.get('title')) or f'歌曲 {job_id[:8]}_{index+1}'
             if previous != group:
                 db.execute('DELETE FROM music_album_songs WHERE workspace_name=? AND job_id=? AND song_index=?', (previous, job_id, index))
-            db.execute('''INSERT INTO music_metadata (job_id,song_index,title,group_name,notes) VALUES (?,?,?,?,?)
+            db.execute('''INSERT INTO music_metadata (job_id,song_index,title,group_name,notes,track_number,song_type) VALUES (?,?,?,?,?,?,?)
                 ON CONFLICT(job_id,song_index) DO UPDATE SET title=excluded.title,group_name=excluded.group_name,
-                notes=CASE WHEN ? IS NULL THEN music_metadata.notes ELSE excluded.notes END''',
-                (job_id,index,title,group,notes if notes is not None else '',notes))
+                notes=COALESCE(?,music_metadata.notes),track_number=COALESCE(?,music_metadata.track_number),
+                song_type=COALESCE(excluded.song_type,music_metadata.song_type)''',
+                (job_id,index,title,group,notes or '',track_number or 0,song_type,notes,track_number))
             if group:
                 db.execute('INSERT OR IGNORE INTO music_workspaces (name, created) VALUES (?,?)', (group, time.time()))
             sync_workspace_updates(db)
+        if update_title:
+            from .lyrics_versions import sync_song_versions
+            sync_song_versions(self, job_id, index)
         return self.job(job_id)
 
     async def trash_music_song(self, job_id, index, mode=None):
@@ -672,37 +709,58 @@ class Manager:
             return {'job_id': job_id, 'audio_index': index, 'trashed': True, 'deleted_indices': self.job(job_id)['deleted_indices']}
 
     async def trash_music_job(self, job_id):
+        return await self.trash_generated_job(job_id, 'music')
+
+    async def trash_generated_job(self, job_id, service):
         from .recycle import recycle_directory
         async with self.control_lock:
             job = self.job(job_id)
-            if job['service'] != 'music' or job['status'] not in ('succeeded', 'failed', 'cancelled'):
+            if service not in ('tts', 'music') or job['service'] != service:
+                raise HTTPException(404, '任务不存在')
+            if job['status'] not in ('succeeded', 'failed', 'cancelled') or (self.current and self.current['id'] == job_id):
                 raise HTTPException(409, '请等待生成任务结束后再删除')
-            # Only a direct task directory under a configured music output root is eligible.
             if len(job_id) != 32 or any(c not in '0123456789abcdef' for c in job_id):
                 raise HTTPException(409, '生成目录标识无效')
-            roots = {Path(self.active.music.output_dir).resolve(), Path(self.config.music.output_dir).resolve()}
-            candidates = [root / job_id for root in roots if (root / job_id).is_dir()]
-            if len(candidates) != 1:
-                raise HTTPException(409, '找不到唯一的生成目录，请检查歌曲输出目录配置')
-            directory = candidates[0]
-            if directory.is_symlink() or directory.is_junction() or directory.resolve().parent not in roots:
+            entries = (job['result'] or {}).get('files', []) + (job['result'] or {}).get('scores', [])
+            if service == 'tts' and entries:
+                # The recorded output still identifies this job after a model output folder changes.
+                directory = Path(entries[0]['path']).absolute().parent
+                if directory.name != job_id or any(Path(entry['path']).absolute().parent != directory for entry in entries):
+                    raise HTTPException(409, '生成文件与目录不匹配')
+                if not directory.parent.is_dir():
+                    raise HTTPException(409, '无法访问任务的输出目录')
+            else:
+                field = 'breeze_output_dir' if service == 'tts' and job['request'].get('model') == 'breeze-tts2' else 'output_dir'
+                roots = {Path(getattr(getattr(cfg, service), field)).resolve() for cfg in (self.active, self.config)}
+                candidates = [root / job_id for root in roots if os.path.lexists(root / job_id)]
+                if len(candidates) > 1 or (service == 'music' and not candidates):
+                    raise HTTPException(409, '找不到唯一的生成目录，请检查输出目录配置')
+                # A job cancelled before inference has no directory to recycle.
+                directory = candidates[0] if candidates else None
+            if directory and (directory.is_symlink() or directory.is_junction() or
+                              (directory.exists() and not directory.is_dir())):
                 raise HTTPException(409, '生成目录路径无效')
-            for entry in (job['result'] or {}).get('files', []) + (job['result'] or {}).get('scores', []):
+            for entry in entries:
                 if not inside(entry['path'], directory):
                     raise HTTPException(409, '生成文件与目录不匹配')
             with connect(self.db_path) as db:
                 pending = db.execute("SELECT request FROM jobs WHERE status IN ('queued','running')").fetchall()
             for row in pending:
                 request = json.loads(row['request'])
-                if request.get('source_job_id') == job_id or any(request.get(key) and inside(request[key], directory) for key in ('reference_audio_path', 'input_path')):
+                if request.get('source_job_id') == job_id or (directory and any(request.get(key) and inside(request[key], directory) for key in ('reference_audio_path', 'input_path', 'reference_path'))):
                     raise HTTPException(409, '其他任务正在使用此目录，请等待任务结束后再删除')
-            try:
-                await asyncio.to_thread(recycle_directory, directory)
-            except Exception as error:
-                raise HTTPException(409, f'无法移入回收站：{error}') from error
-            with connect(self.db_path) as db:
-                db.execute('INSERT INTO music_trash VALUES (?,?,?)', (job_id, str(directory), time.time()))
-                sync_workspace_updates(db)
+            def recycle_and_hide():
+                with connect(self.db_path) as db:
+                    # The marker becomes visible only after the OS confirms the move.
+                    db.execute('INSERT INTO music_trash VALUES (?,?,?)', (job_id, str(directory) if directory else '', time.time()))
+                    if service == 'music':
+                        sync_workspace_updates(db)
+                    if directory and directory.exists():
+                        try:
+                            recycle_directory(directory)
+                        except Exception as error:
+                            raise HTTPException(409, f'无法移入回收站：{error}') from error
+            await asyncio.to_thread(recycle_and_hide)
             return {'job_id': job_id, 'trashed': True}
 
     def job(self, job_id):
@@ -713,16 +771,25 @@ class Manager:
         return self.job_dict(row)
 
     def update(self, job_id, status, result=None, error=None):
+        completed = None
         with connect(self.db_path) as db:
             db.execute('UPDATE jobs SET status=?,updated=?,result=?,error=? WHERE id=?', (status, time.time(), json.dumps(result) if result is not None else None, error, job_id))
             if status == 'succeeded':
                 row = db.execute('SELECT service,request FROM jobs WHERE id=?',(job_id,)).fetchone()
                 if row and row['service'] in ('music','lyrics'):
                     from .music_languages import seed_languages
-                    source = json.loads(row['request']).get('source_job_id') if row['service'] == 'lyrics' else job_id
+                    completed = row['service']
+                    origin = json.loads(row['request'])
+                    source = origin.get('source_job_id') if completed == 'lyrics' else job_id
                     if source: seed_languages(db,source)
             if db.execute("SELECT 1 FROM jobs WHERE id=? AND service='music'", (job_id,)).fetchone():
                 sync_workspace_updates(db)
+        if completed == 'lyrics' and (result or {}).get('karaoke'):
+            from .lyrics_versions import sync_song_versions
+            sync_song_versions(self, source, origin.get('source_audio_index'))
+        elif completed == 'music' and (result or {}).get('files'):
+            from .song_lyrics_files import sync_song_text
+            sync_song_text(self, job_id)
 
     def existing_music_titles(self):
         # Include queued submissions and the full history, beyond the UI's 200-job limit.
@@ -835,7 +902,10 @@ class Manager:
             job_id, name, request, cfg = await self.queue.get()
             tree = None
             try:
-                if self.job(job_id)['status'] == 'cancelled':
+                # Cancelled queue entries can already be hidden from the public job list.
+                with connect(self.db_path) as db:
+                    queued = db.execute('SELECT status FROM jobs WHERE id=?', (job_id,)).fetchone()
+                if not queued or queued['status'] != 'queued':
                     continue
                 self.current = {'id': job_id, 'service': name}
                 self.update(job_id, 'running')

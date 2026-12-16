@@ -53,26 +53,45 @@ def test_save_timing_persists_exports_and_song_indicator(client, tmp_path):
     data = timeline([{'words':[{'word':'Hello','start':1,'end':2}]}], 'en', 10, False)
     files = exports(data, output)
     for i, file in enumerate(files): file['url'] = f'/v1/jobs/aligned/files/{i}'
-    source = output/'source.wav'; source.write_bytes(b'RIFF')
-    files.append({'path':str(source), 'url':'/v1/jobs/aligned/files/4', 'kind':'audio'})
+    preview = output/'source.wav'; preview.write_bytes(b'RIFF')
+    files.append({'path':str(preview), 'url':'/v1/jobs/aligned/files/4', 'kind':'audio'})
+    source = tmp_path/'source.wav'; source.write_bytes(b'RIFF')
+    song = {'files': [{'path': str(source), 'url': '/v1/jobs/song/files/0', 'title': '初稿'}]}
+    origin = {'source_job_id': 'song', 'source_audio_index': 0, 'input_path': str(source)}
     with connect(manager.db_path) as db:
-        for id, service, request, result in [
-            ('song', 'music', {}, {'files':[{'path':str(source), 'url':'/v1/jobs/song/files/0'}]}),
-            ('aligned', 'lyrics', {'source_job_id':'song', 'source_audio_index':0}, {'files':files, 'karaoke':data})
-        ]:
-            db.execute('INSERT INTO jobs (id,service,status,created,updated,request,result,error) VALUES (?,?,?,?,?,?,?,?)',
-                       (id, service, 'succeeded', 1, 1, json.dumps(request), json.dumps(result), None))
+        db.execute("INSERT INTO jobs VALUES ('song','music','succeeded',1,1,'{}',?,NULL)", (json.dumps(song),))
+        db.execute("INSERT INTO jobs VALUES ('aligned','lyrics','running',1,1,?,NULL,NULL)", (json.dumps(origin),))
+    sidecar = tmp_path/'source.karaoke.json'
+    def check_sidecar(karaoke, title):
+        exported = json.loads(sidecar.read_text(encoding='utf-8'))
+        assert exported['title'] == title and exported['audio_file'] == source.name
+        assert {key: exported[key] for key in karaoke} == karaoke
+
+    manager.update('aligned', 'succeeded', result={'files': files, 'karaoke': data})
+    check_sidecar(data, '初稿')
+    assert not (output/'source.karaoke.json').exists()
+    sidecar_before = sidecar.read_bytes()
     route = '/v1/lyrics/jobs/aligned/timing'
     assert c.put(route, json=data, headers={'Authorization':''}).status_code == 401
     edits = deepcopy(data); edits['lines'][0]['words'][0].update(start_ms=30500, end_ms=31000)
     before = (output/'karaoke.json').read_bytes()
     assert c.put(route, json=edits).status_code == 422
     assert (output/'karaoke.json').read_bytes() == before
+    assert sidecar.read_bytes() == sidecar_before
     edits['lines'][0]['words'][0].update(start_ms=3500, end_ms=4500)
+    edits['lines'][0].update(vocal_parts=['female'], vocal_delivery='spoken', vocal_note='轻声独白')
     saved = c.put(route, json=edits)
     assert saved.status_code == 200
-    assert saved.json()['result']['karaoke']['manually_edited']
     assert saved.json()['result']['files'] == files
+    corrected = saved.json()['result']['karaoke']
+    assert corrected['manually_edited']
+    for field in ('vocal_parts', 'vocal_delivery', 'vocal_note'):
+        assert corrected['lines'][0][field] == edits['lines'][0][field]
+    check_sidecar(corrected, '初稿')
+    manager.edit_song('song', 0, title='新歌名')
+    check_sidecar(corrected, '新歌名')
+    assert list(tmp_path.glob('*.karaoke.json')) == [sidecar]
+    assert source.is_file()
     assert manager.job('aligned')['result']['karaoke']['lines'][0]['start_ms'] == 3500
     assert '00:00:03,500 --> 00:00:04,500' in (output/'karaoke.srt').read_text(encoding='utf-8')
     assert '[00:03.50]Hello' in (output/'karaoke.lrc').read_text(encoding='utf-8')
@@ -192,12 +211,32 @@ def test_song_alignment_link(tmp_path, monkeypatch):
         assert calls[0]['lyrics']=='Hello\nHello' and calls[0]['input_path']==str(source)
         assert c.post(route).json()['id']==first.json()['id'] and len(calls)==1
         assert c.get(route).json()['job']['id']==first.json()['id']
-        m.update(first.json()['id'],'succeeded',{'files':[]})
+        saved_line={'text':'Hello','start_ms':120,'end_ms':950,'vocal_delivery':'spoken','vocal_parts':['female'],'vocal_note':'清唱'}
+        saved_result={'files':[],'karaoke':{'lines':[saved_line,{'text':'Hello'}]}}
+        m.update(first.json()['id'],'succeeded',saved_result)
         assert c.post(route).json()['status']=='succeeded' and len(calls)==1
-        m.update(first.json()['id'],'failed',error='failed')
-        assert c.post(route).json()['id']=='align2' and len(calls)==2
+        with connect(m.db_path) as db:
+            db.execute("UPDATE jobs SET request='{}' WHERE id='song'")
+        rerun=c.post(route,params={'force':True})
+        assert rerun.status_code==202 and rerun.json()['id']=='align2'
+        assert calls[1]['input_path']==str(source) and calls[1]['lyrics']=='Hello\nHello'
+        assert calls[1]['line_annotations'][0]=={key:saved_line[key] for key in ('text','vocal_delivery','vocal_parts','vocal_note')}
+        assert c.post(route,params={'force':True}).json()['id']=='align2' and len(calls)==2
+        assert c.get(route).json()['job']['id']=='align2'
+        assert m.job('align1')['result']['karaoke']==saved_result['karaoke']
+        m.update('align2','failed',error='failed')
+        assert c.post(route).json()['id']=='align3' and calls[2]==calls[1]
         assert c.post('/v1/music/jobs/song/songs/-1/lyrics').status_code==404
         assert c.post('/v1/music/jobs/song/songs/2/lyrics').status_code==404
         assert c.post('/v1/music/jobs/align1/songs/0/lyrics').status_code==404
         source.unlink()
         assert c.post(route).status_code==404
+
+def test_realign_restores_only_matching_vocal_annotations():
+    from server.lyrics_worker import restore_line_annotations
+    lines=[{'text':'Sing along','start_ms':200},{'text':'Another line','vocal_delivery':'sung'}]
+    old=[{'text':'Sing  along','start_ms':90,'vocal_parts':['male'],'vocal_delivery':'spoken','vocal_note':'轻声'},
+         {'text':'Old line','vocal_delivery':'spoken'}]
+    restore_line_annotations(lines,old)
+    assert lines==[{'text':'Sing along','start_ms':200,'vocal_parts':['male'],'vocal_delivery':'spoken','vocal_note':'轻声'},
+                   {'text':'Another line','vocal_delivery':'sung'}]

@@ -8,11 +8,15 @@ assert.deepEqual([...items].sort((a,b)=>compareMusicItems(a,b,'rating-high')).ma
 assert.deepEqual([...items].sort((a,b)=>compareMusicItems(a,b,'name-asc')).map(x=>x.title),['Other','xxxxxx2','xxxxxx10']);
 assert.deepEqual([...items].sort((a,b)=>compareMusicItems(a,b,'name-desc')).map(x=>x.title),['xxxxxx10','xxxxxx2','Other']);
 assert.equal([...items].sort((a,b)=>compareMusicItems(a,b,'rating-low'))[0].rating,1);
+const tracks=[{title:'A',track_number:10},{title:'Track 12',track_number:2},{title:'Track 3',track_number:2},{title:'Unset'}];
+assert.deepEqual([...tracks].sort((a,b)=>compareMusicItems(a,b,'track-asc')).map(x=>x.title),['Unset','Track 3','Track 12','A']);
+assert.deepEqual([...tracks].sort((a,b)=>compareMusicItems(a,b,'track-desc')).map(x=>x.title),['A','Track 3','Track 12','Unset']);
 const storage=new Map();globalThis.localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
 const session=await load('mobileSession.ts');
 assert.equal(session.readMobileView().order,'rating-high');
 const view={section:'favorites',favoritesTab:'albums',workspace:'A',search:'test',languageFilter:'ja',order:'name-desc',lyricsOpen:true,scrollY:123};
 session.saveMobileView(view);assert.deepEqual(session.readMobileView(),view);
+session.saveMobileView({...view,order:'track-asc'});assert.equal(session.readMobileView().order,'track-asc');
 session.saveMobilePlayback({job_id:'song',index:2,time:42.25});assert.deepEqual(session.readMobilePlayback(),{job_id:'song',index:2,time:42.25});
 session.saveMobileQueue([{job_id:'song',index:2}]);assert.deepEqual(session.readMobileQueue(),[{job_id:'song',index:2}]);
 storage.set('local-ai-mobile-playback-v1','{"job_id":"x","index":-1,"time":42}');assert.equal(session.readMobilePlayback(),null);

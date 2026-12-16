@@ -1,10 +1,10 @@
 import {Select} from '../../../packages/ui/src/Select';
 import {useEffect,useId,useImperativeHandle,useMemo,useRef,useState,type Ref} from 'react';
 import {Autocomplete,Dialog,DialogActions} from '@local-ai/ui';
-import {ArrowLeftFromLine,ArrowLeftToLine,AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2,Pencil} from 'lucide-react';
+import {ArrowLeftFromLine,ArrowLeftToLine,AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2,Pencil,X} from 'lucide-react';
 import type {Karaoke,VocalDelivery,VocalPart} from './LyricsPanel';
-import {formatLyricTime,parseLyricTime,retimeLine,shiftLineStart} from './karaokeTiming';
-import {anchorWordBounds,correctLineOverlaps,lastLineAtPlayhead,lineTimingIssues} from './karaokeTiming';
+import {formatLyricTime,parseLyricTime,retimeLine,setLineStart,shiftLine} from './karaokeTiming';
+import {anchorWordBounds,correctLineOverlaps,fillMissingWordTimes,lastLineAtPlayhead,lineTimingIssues} from './karaokeTiming';
 import {readKaraokeDraft,storeKaraokeDraft,clearKaraokeDraft} from './karaokeDraft';
 import {t} from './i18n';
 import {VOCAL_DELIVERIES,VOCAL_PARTS,vocalTone} from './vocalParts';
@@ -20,6 +20,10 @@ export type RealignResult={lines:{line_index:number;line:Karaoke['lines'][number
 export type KaraokeEditorHandle={requestLeave:(proceed:()=>void)=>void};
 type Confirmation={kind:'leave';proceed:()=>void}|{kind:'realign'};
 
+function prepareAlignedLine(line:Karaoke['lines'][number]){
+ return anchorWordBounds(fillMissingWordTimes(line));
+}
+
 function timingSignature(lines:Karaoke['lines']){
  return JSON.stringify(lines.map(line=>[
   line.text,line.start_ms,line.end_ms,!!line.needs_review,line.vocal_parts??[],line.vocal_delivery??'sung',line.vocal_note??'',
@@ -32,7 +36,10 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
  const [vocalNotePresets]=useVocalNotePresets();
  const lineElements=useRef(new Map<number,HTMLDivElement>());
  const [restored]=useState(()=>readKaraokeDraft(draftId,data));
- const [draft,setDraft]=useState(()=>({...structuredClone(restored?.draft??recoveryDraft??data),lines:(restored?.draft??recoveryDraft??data).lines.map(anchorWordBounds)})),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [draft,setDraft]=useState(()=>{
+  const source=restored?.draft??recoveryDraft??data;
+  return {...source,lines:source.lines.map(prepareAlignedLine)};
+ }),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [values,setValues]=useState<Record<string,string>>(()=>Object.fromEntries(
   Object.entries(restored?.values??{}).filter(([key,text])=>{
    const [index,field,wordField]=key.split(':');
@@ -71,7 +78,8 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   setValues(current=>Object.fromEntries(Object.entries(current).filter(([key])=>!(key.startsWith(index+':')&&key.split(':').length===3))));
   setUndo(null);setLyricEdit(null);
  }
- const [savedSignature,setSavedSignature]=useState(()=>timingSignature(data.lines.map(anchorWordBounds)));
+ const [savedSignature,setSavedSignature]=useState(()=>timingSignature(data.lines.map(line=>
+  fillMissingWordTimes(line)===line?anchorWordBounds(line):line)));
  const draftSignature=useMemo(()=>timingSignature(draft.lines),[draft.lines]);
  const dirty=draftSignature!==savedSignature||Object.keys(values).length>0;
  const working=busy||realigning!==null;
@@ -94,7 +102,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   draft.lines.forEach((line,i)=>{
    try{
     const start=parseLyricTime(value(i+':start',line.start_ms)),end=parseLyricTime(value(i+':end',line.end_ms));
-    if((start===null&&end!==null)||(start!==null&&(start>=durationMs||(end!==null&&(start>=end||end>durationMs)))))add(i,`第 ${i+1} 行起止时间无效或超出音频时长`);
+    if((start!==null&&start>=durationMs)||(end!==null&&(end<=0||end>durationMs||(start!==null&&start>=end))))add(i,`第 ${i+1} 行起止时间无效或超出音频时长`);
    }catch{add(i,`第 ${i+1} 行时间格式应为 mm:ss.xxx`);}
   });
   Object.entries(values).forEach(([key,text])=>{try{parseLyricTime(text);}catch{const i=Number(key.split(':')[0]);add(i,`第 ${i+1} 行时间格式应为 mm:ss.xxx`);}});
@@ -151,7 +159,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
    setDraft(d=>({...d,lines:d.lines.map((line,i)=>{
     const words=aligned.get(i),range=alignmentRanges[i];
     if(!words||!range)return line;
-    return anchorWordBounds({...line,start_ms:range.start_ms,end_ms:range.end_ms,words:words.words,needs_review:words.needs_review});
+    return prepareAlignedLine({...line,start_ms:range.start_ms,end_ms:range.end_ms,words:words.words,needs_review:words.needs_review});
    })}));
    setValues(v=>Object.fromEntries(Object.entries(v).filter(([key])=>!aligned.has(Number(key.split(':')[0])))));
    if(aligned.size)setUndo(null);
@@ -160,12 +168,19 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   }catch(error){setError(String(error));}finally{setRealigning(null);}
  }
  function applyLine(i:number,start:number|null,end:number|null){
-  setDraft(d=>({...d,lines:d.lines.map((l,j)=>j!==i?l:start!==null&&end!==null&&end>start?anchorWordBounds(retimeLine(l,start,end)):{...l,start_ms:start,end_ms:end,...(start===null&&end===null?{words:l.words.map(w=>({...w,start_ms:null,end_ms:null,needs_review:true}))}:{})})}));
+  setDraft(d=>({...d,lines:d.lines.map((l,j)=>j!==i?l:start!==null&&end!==null&&end>start?anchorWordBounds(retimeLine(l,start,end)):{...l,start_ms:start,end_ms:end})}));
   setValues(v=>Object.fromEntries(Object.entries(v).filter(([k])=>!k.startsWith(i+':'))));
  }
  function applyStart(i:number,start:number|null){
-  setDraft(d=>({...d,lines:d.lines.map((line,j)=>j===i?anchorWordBounds(shiftLineStart(line,start)):line)}));
-  setValues(v=>Object.fromEntries(Object.entries(v).filter(([k])=>!k.startsWith(i+':'))));
+  const line=draft.lines[i];
+  const timedWords=line.words.filter(word=>word.start_ms!==null&&word.end_ms!==null).length;
+  if(start!==null&&line.end_ms!==null&&line.end_ms-start<Math.max(1,timedWords)){
+   // Keep an impossible range as input text so correcting it uses the last valid word timings.
+   setInputValue(i+':start',line.start_ms,formatLyricTime(start));
+   return;
+  }
+  setDraft(d=>({...d,lines:d.lines.map((line,j)=>j===i?setLineStart(line,start):line)}));
+  setValues(v=>Object.fromEntries(Object.entries(v).filter(([k])=>!k.startsWith(i+':')||k===i+':end')));
  }
  function applyWord(i:number,j:number,field:'start_ms'|'end_ms',ms:number|null) {
   setDraft(d=>({...d,lines:d.lines.map((line,k)=>{
@@ -186,6 +201,19 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
  function setInputValue(key:string,ms:number|null,text:string){
   if(text===formatLyricTime(ms))clearInputValue(key);
   else setValues(previous=>({...previous,[key]:text}));
+ }
+ function clearTimeButton(i:number,field:'start'|'end'){
+  const key=i+':'+field,timing=field==='start'?'start_ms':'end_ms';
+  if(!value(key,draft.lines[i][timing]))return null;
+  const inputId=formId+'-'+key;
+  const label=t(field==='start'?'清除第 {0} 行开始时间':'清除第 {0} 行结束时间',i+1);
+  return <button type="button" className="karaoke-time-clear" title={label} aria-label={label}
+   onMouseDown={e=>{if(document.activeElement?.id===inputId)e.preventDefault();}}
+   onClick={()=>{
+    setDraft(current=>({...current,lines:current.lines.map((line,j)=>j===i?{...line,[timing]:null}:line)}));
+    clearInputValue(key);setError('');
+    document.getElementById(inputId)?.focus({preventScroll:true});
+   }}><X size={14} aria-hidden="true"/></button>;
  }
  const input=(key:string,ms:number|null,label:string,apply:(ms:number|null)=>void,liveStep=false,locked=false,tabValue?:()=>number|null)=><input
   key={key}
@@ -238,17 +266,12 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
  function editedLine(source:Karaoke['lines'][number],i:number){
    let line={...source};
    const start=parseLyricTime(value(i+':start',line.start_ms));
-   let end=parseLyricTime(value(i+':end',line.end_ms));
+   const end=parseLyricTime(value(i+':end',line.end_ms));
    line.words=line.words.map((word,j)=>({...word,start_ms:j===0?word.start_ms:parseLyricTime(value(`${i}:${j}:start_ms`,word.start_ms)),end_ms:j===line.words.length-1?word.end_ms:parseLyricTime(value(`${i}:${j}:end_ms`,word.end_ms))}));
-   if(start!==line.start_ms){
-    line=shiftLineStart(line,start);
-    if(values[i+':end']===undefined)end=line.end_ms;
-   }
-   if(start===null&&end!==null)throw Error(t('开始时间必须早于结束时间'));
+   if(start!==line.start_ms)line=setLineStart(line,start);
    if(start!==line.start_ms||end!==line.end_ms){
-    if(start===null&&end===null)line={...line,start_ms:null,end_ms:null,words:line.words.map(w=>({...w,start_ms:null,end_ms:null,needs_review:true}))};
-    else if(start!==null&&end===null)line={...line,start_ms:start,end_ms:null};
-    else if(start!==null&&end!==null&&end>start)line=retimeLine(line,start,end);
+    if(start===null||end===null)line={...line,start_ms:start,end_ms:end};
+    else if(end>start)line=retimeLine(line,start,end);
     else throw Error(t('开始时间必须早于结束时间'));
    }
    if(line.start_ms!==null&&line.end_ms!==null&&line.start_ms>=line.end_ms)throw Error(t('开始时间必须早于结束时间'));
@@ -268,7 +291,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
     const line=pendingRows.has(i)?editedLine(source,i):source;
     if(line.start_ms===null)return line;
     const start=line.start_ms+delta;
-    const moved=shiftLineStart(line,start);
+    const moved=shiftLine(line,delta);
     if(start<0||start>=durationMs||outsideAudio(moved.end_ms)||moved.words.some(word=>outsideAudio(word.start_ms)||outsideAudio(word.end_ms))){
      throw Error(t('移动后第 {0} 行会超出音频范围',i+1));
     }
@@ -313,7 +336,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   }catch(e){setError(String(e));return false;}finally{setBusy(false);}
  }
  return <><form id={formId} className="karaoke-editor" onSubmit={e=>{e.preventDefault();void save();}}>
-  <p className="muted">{t('修改开始时间会整体平移字词和结束时间；修改结束时间会按比例缩放字词。时间留空表示未知。')}</p>
+  <p className="muted">{t('调整开始时间时，字词随之移动，行尾固定。调整结束时间时，字词按比例缩放。留空表示时间未知。')}</p>
   <p className="muted">{t('时间框方向键：↑ 减 {0} 秒，↓ 加 {0} 秒。',step/1000)}</p>
   {(restored||recoveryDraft)&&dirty&&!hasSaved&&<p className="muted" role="status">{t('已恢复未保存的歌词校正草稿')}</p>}
   {hasSaved&&!dirty&&<p className="muted" role="status">{t('已保存')}</p>}
@@ -342,12 +365,14 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
       {input(i+':start',line.start_ms,t('第 {0} 行开始',i+1),ms=>applyStart(i,ms),true,false,i>0?()=>parseLyricTime(value((i-1)+':end',draft.lines[i-1].end_ms)):undefined)}
       <button type="button" className="button light karaoke-time-button" title={t('当前时间作为开始')} aria-label={t('当前时间作为开始')}
        onClick={()=>applyStart(i,Math.round(time()))}><ArrowLeftToLine size={16} aria-hidden="true"/></button>
+      {clearTimeButton(i,'start')}
      </div>
      <div className="karaoke-time-field">
       <label htmlFor={formId+'-'+i+':end'}>{t('结束')}</label>
       {input(i+':end',line.end_ms,t('第 {0} 行结束',i+1),ms=>applyLine(i,line.start_ms,ms),false,false,i+1<draft.lines.length?()=>parseLyricTime(value((i+1)+':start',draft.lines[i+1].start_ms)):undefined)}
       <button type="button" className="button light karaoke-time-button" title={t('当前时间作为结束')} aria-label={t('当前时间作为结束')}
        onClick={()=>applyLine(i,line.start_ms,Math.round(time()))}><ArrowLeftFromLine size={16} aria-hidden="true"/></button>
+      {clearTimeButton(i,'end')}
      </div>
      <div className="karaoke-line-actions">
       <button type="button" className="button light karaoke-line-preview" aria-label={t('试听第 {0} 行',i+1)} disabled={!preview||!onPlayLine} onClick={async()=>{

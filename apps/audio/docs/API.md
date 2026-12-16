@@ -122,12 +122,14 @@ Invoke-WebRequest ($base + $job.result.files[0].url) -Headers $auth -OutFile './
 ```json
 {
   "revision":"从 GET 获取的源文件散列",
-  "clips":[{"start":0,"end":5},{"start":8,"end":12}],
+  "clips":[{"start":0,"end":5},{"start":5,"end":8,"muted":true},{"start":8,"end":12,"gain_db":-6}],
   "fade_in":0.2, "fade_out":0.5, "gain_db":-1, "overwrite":false
 }
 ```
 
-按源时间顺序拼接保留段，最多 200 段，不能重叠、倒序、越出源音频。输出重新编码，不是无损压缩域裁剪。返回 `{saved,duration,backup,job}`；默认保留原件备份，overwrite=true 成功后不保留备份。服务一次只接受一个编辑保存，音源变化/并发/渲染保存失败为 409。编辑会把关联歌词与音乐分析标记为过期，需要重新对齐/分析。
+每个保留段可单独设置 `gain_db`（−24～+24 dB，默认 0）和 `muted`（默认 false）。顶层同名参数控制整曲，两级增益相加。任一级设为 `muted: true` 时，对应范围音量为 0%，时长保持不变。上例保留了 5～8 秒的静音，8～12 秒合计降低 7 dB。在同一路径追加 `/loudness` 并 POST 相同参数可只读测量修改前后的响度。
+
+按源时间顺序拼接保留段，最多 200 段，不能重叠、倒序、越出源音频。输出重新编码。返回 `{saved,duration,backup,job}`。默认保留原件备份，overwrite=true 成功后不保留备份。服务一次只接受一个编辑保存，音源变化/并发/渲染保存失败为 409。只调音量或淡入淡出时保留原歌词对齐。裁剪时按保留片段换算每行和字词的时间，完全剪掉的内容保留歌词并清空对应时间。音乐分析需重新执行。
 
 歌词 timing 接口只接收原有字词的时间校正，不能改词或增删行。先读歌词 Job.result.karaoke，保持每行和每词数量，再 PUT `/v1/lyrics/jobs/{job_id}/timing`：
 

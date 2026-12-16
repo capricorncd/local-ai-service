@@ -44,6 +44,8 @@ let rejectSave = false;
       else if(url.pathname==='/v1/status') body = {services:Object.fromEntries(['music','tts','vc','sfx','denoise','separation','auk','lyrics','library'].map(name=>[name,{status:'ready',message:'',pending_restart:false}])),current_job:null,queued:0};
       else if(url.pathname==='/v1/config') body = {};
       else if(url.pathname.endsWith('/lyric-translations')) body = {translations:[]};
+      else if(url.pathname.endsWith('/generation-model')) body = {models:[],original_id:null,model_id:null};
+      else if(url.pathname.endsWith('/playback-versions')||url.pathname.endsWith('/lyrics-versions')) body = {versions:[],default:null};
       else if(url.pathname.endsWith('/covers')) body = {covers:[],selected_id:null,album_cover:null,effective_source:'none'};
       else if(url.pathname==='/v1/music/albums') body=[];
       else if(url.pathname==='/v1/music/library') body=[song];

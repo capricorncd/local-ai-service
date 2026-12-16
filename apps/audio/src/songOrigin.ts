@@ -1,6 +1,8 @@
 import type {SongJob} from './MusicSongs';
 
 export function isCoverSong(job:SongJob,index=0) {
+    const type=job.song_metadata?.[String(index)]?.song_type;
+    if(type)return type==='cover';
     const request=job.request;
     if(request.variation_action)return request.variation_action==='cover';
     if(request.reference_audio_path)return !request.source_job_id||request.mode==='melody';

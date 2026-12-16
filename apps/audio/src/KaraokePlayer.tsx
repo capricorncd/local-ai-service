@@ -1,11 +1,13 @@
-import {useEffect,useRef,useState,type Ref} from 'react';
+import {useEffect,useMemo,useRef,useState,type Ref} from 'react';
+import {DialogActions} from '@local-ai/ui';
+import {RotateCw} from 'lucide-react';
 import type {Karaoke} from './LyricsPanel';
 import {t} from './i18n';
 import {KaraokeEditor,type KaraokeEditorHandle,type RealignRange,type RealignResult} from './KaraokeEditor';
 import {formatLyricTime,playbackWords,stageLineIndex} from './karaokeTiming';
 import {VOCAL_DELIVERIES,VOCAL_PARTS,vocalTone} from './vocalParts';
 import {recordingSource} from './playbackQueue';
-export function KaraokePlayer({data,source,api,base,onSave,alignmentJobId,editorRef,dialogActions=false}:{onSave?:(data:Karaoke)=>Promise<void>;data:Karaoke;source:string;api:(path:string,options?:RequestInit)=>Promise<any>;base:string;alignmentJobId?:string;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}){
+export function KaraokePlayer({data,source,api,base,onSave,onRealignSong,alignmentJobId,editorRef,dialogActions=false}:{onSave?:(data:Karaoke)=>Promise<void>;onRealignSong?:()=>void;data:Karaoke;source:string;api:(path:string,options?:RequestInit)=>Promise<any>;base:string;alignmentJobId?:string;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}){
  const [editing,setEditing]=useState(false);
  const [draftPreview,setDraftPreview]=useState<Karaoke|null>(null);
  const [recoveryDraft,setRecoveryDraft]=useState<Karaoke|null>(null),[loadingDraft,setLoadingDraft]=useState(false);
@@ -129,6 +131,9 @@ export function KaraokePlayer({data,source,api,base,onSave,alignmentJobId,editor
  }
  const active=data.lines.findIndex(l=>l.start_ms!==null&&l.end_ms!==null&&time>=l.start_ms&&time<l.end_ms);
  return <div className={'karaoke-player'+(dialogActions&&editing?' karaoke-player-dialog':'')}>
+  {onRealignSong&&!editing&&<DialogActions>
+   <button type="button" className="button light song-lyrics-realign" disabled={loadingDraft} onClick={onRealignSong}><RotateCw size={15}/>{t('重新对齐')}</button>
+  </DialogActions>}
   <div className="karaoke-player-preview">
    {error&&<p role="alert" className="song-error">{error}</p>}
    <KaraokeStage data={draftPreview??data} time={time}/>
@@ -150,15 +155,17 @@ export function KaraokeStage({data,time}:{data:Karaoke;time:number}) {
  const active=stageLineIndex(data.lines,time);
  const next=data.lines.findIndex((l,i)=>i!==active&&l.start_ms!==null&&l.start_ms>time);
  const line=data.lines[active];
+ const words=useMemo(()=>line?playbackWords(line):[],[line]);
  const parts=VOCAL_PARTS.filter(([part])=>line?.vocal_parts?.includes(part));
  return <div className="karaoke-stage">
   {line&&<div className="karaoke-stage-tags">
+   <span className="karaoke-line-number" title={t('第 {0} 行',active+1)}>#{active+1}</span>
    {parts.length>0&&<div className="karaoke-stage-parts" role="group" aria-label={t('声部')}>
     {parts.map(([part,label,title])=><span key={part} data-vocal-tone={part} title={t(title)}>{t(label)}</span>)}
    </div>}
    <span className="karaoke-stage-delivery">{t(VOCAL_DELIVERIES[line.vocal_delivery??'sung'])}</span>
   </div>}
-  <div className="karaoke-current" data-vocal-tone={vocalTone(line?.vocal_parts)}>{line?playbackWords(line).map((w,i)=>{
+  <div className="karaoke-current" data-vocal-tone={vocalTone(line?.vocal_parts)}>{line?words.map((w,i)=>{
    const progress=w.start_ms===null||w.end_ms===null?0:Math.max(0,Math.min(1,(time-w.start_ms)/Math.max(1,w.end_ms-w.start_ms)))*100;
    return <span key={i} className="karaoke-word" style={{backgroundImage:`linear-gradient(to right, var(--vocal-ink, var(--karaoke-accent)) ${progress}%, var(--karaoke-muted) ${progress}%)`}}>{w.text}</span>;
   }):t(next>=0?'间奏':'播放结束')}</div>

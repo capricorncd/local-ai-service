@@ -8,6 +8,7 @@ import {t} from './i18n';
 type Api = (path: string, options?: RequestInit) => Promise<any>;
 type Model = {id: number; name: string};
 type Selection = {models: Model[]; model_id: number | null; original_id: number | null};
+import {MusicRevisionContext} from './MusicRevisionContext';
 const catalogPath = '/v1/music/generation-models';
 
 export function normalizeModelVersion(name: string) {
@@ -16,21 +17,22 @@ export function normalizeModelVersion(name: string) {
 
 function useModelData<T>(api: Api, path: string, visible: boolean) {
   const online = useContext(ApiReadyContext);
+  const revision = useContext(MusicRevisionContext)?.models;
   const latestApi = useRef(api);
   latestApi.current = api;
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  useEffect(()=>{setData(null);},[path]);
   useEffect(() => {
     if (!visible || !online) return;
     const controller = new AbortController();
-    setData(null);
     setError('');
     latestApi.current(path, {signal: controller.signal})
       .then(value => { if (!controller.signal.aborted) setData(value); })
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason)); });
     return () => controller.abort();
-  }, [path, visible, online, attempt]);
+  }, [path, visible, online, attempt, revision]);
   return {data, setData, online, error, setError, retry: () => setAttempt(value => value + 1)};
 }
 

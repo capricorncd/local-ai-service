@@ -10,7 +10,7 @@ export function readMobileView():MobileView{
     const value=read(viewKey),data=record(value)?value:{};
     return {section:data.section==='albums'?'albums':data.section==='favorites'||data.favorites===true?'favorites':'workspaces',favoritesTab:data.favoritesTab==='albums'?'albums':data.favoritesTab==='workspaces'?'workspaces':'songs',workspace:typeof data.workspace==='string'?data.workspace:null,
         search:typeof data.search==='string'?data.search:'',languageFilter:typeof data.languageFilter==='string'?data.languageFilter:'*',
-        order:['newest','oldest','album','rating-high','rating-low','name-asc','name-desc'].includes(String(data.order))?String(data.order):'rating-high',lyricsOpen:data.lyricsOpen===true,
+        order:['newest','oldest','album','rating-high','rating-low','name-asc','name-desc','track-asc','track-desc'].includes(String(data.order))?String(data.order):'rating-high',lyricsOpen:data.lyricsOpen===true,
         scrollY:typeof data.scrollY==='number'&&Number.isFinite(data.scrollY)&&data.scrollY>=0?data.scrollY:0};
 }
 export function readMobilePlayback():MobilePlayback|null{

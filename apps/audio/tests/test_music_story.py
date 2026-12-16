@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from server.app import create_app
 from server.core import Manager, connect
-from server.lyrics_worker import timeline
+from server.lyrics_worker import exports, timeline
 from server import music_story
 
 
@@ -64,9 +64,12 @@ def send_payload(project, **changes):
 
 def add_karaoke(manager):
     data = timeline([{'words': [{'word': 'Hello', 'start': .5, 'end': 1}, {'word': ' World', 'start': 1.2, 'end': 2}]}], 'en', 3, False)
+    output = Path(manager.db_path).parent / 'alignment'
+    output.mkdir()
+    files = exports(data, output)
     with connect(manager.db_path) as db:
         db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)', ('alignment', 'lyrics', 'succeeded', 2, 2,
-                   json.dumps({'source_job_id': 'music-song', 'source_audio_index': 0}), json.dumps({'karaoke': data, 'files': []}), None))
+                   json.dumps({'source_job_id': 'music-song', 'source_audio_index': 0}), json.dumps({'karaoke': data, 'files': files}), None))
     return data
 
 
@@ -99,6 +102,11 @@ def test_missing_karaoke_requires_explicit_bypass_and_transfers_real_audio(hando
 def test_karaoke_duplicate_confirmation_new_version_history_and_retry(handoff):
     sender, recipient, manager, store, project, audio = handoff
     karaoke = add_karaoke(manager)
+    edits = json.loads(json.dumps(karaoke))
+    edits['lines'][0].update(vocal_parts=['male', 'chorus'], vocal_delivery='sung', vocal_note='男声合唱')
+    update = sender.put('/v1/lyrics/jobs/alignment/timing', json={'lines': edits['lines']})
+    assert update.status_code == 200, update.text
+    karaoke = update.json()['result']['karaoke']
     assert sender.get(ROUTE).json()['karaoke_ready']
     first_payload = send_payload(project)
     first = sender.post(ROUTE, json=first_payload).json()
@@ -108,6 +116,7 @@ def test_karaoke_duplicate_confirmation_new_version_history_and_retry(handoff):
     episode = saved.chapters[-1].episodes[0]
     old_audio = episode.mv.audio
     assert episode.mv.karaoke == karaoke
+    assert '男声＋合唱｜唱' in episode.script and '演绎说明：男声合唱' in episode.script
     assert episode.mv.steps['lyrics'].status == 'needs_review'
     episode.script = '人工修改的剧本'
     from domain import Shot
@@ -125,6 +134,7 @@ def test_karaoke_duplicate_confirmation_new_version_history_and_retry(handoff):
     assert second.json()['plan']['episode_id'] == first['plan']['episode_id']
     current = store.load(project['id']).chapters[-1].episodes[0]
     assert current.shots[0].title == '现有镜头'
+    assert current.script.count('## 歌词对齐与演绎标注') == 1
     assert current.mv.audio != old_audio
     historical = store.history(project['id'], f'{saved.revision:08}')['project']
     old = historical['chapters'][-1]['episodes'][0]

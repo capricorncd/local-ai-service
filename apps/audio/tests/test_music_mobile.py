@@ -68,6 +68,17 @@ def test_mobile_direct_contracts_without_network(tmp_path, monkeypatch):
         auth(HTTPAuthorizationCredentials(scheme='Bearer', credentials='admin-secret'))
     assert error.value.status_code == 401
     library = endpoint('/mobile/api/library')()
+    revision = library['music_revision']
+    assert endpoint('/v1/status')()['music_revision'] == revision
+    assert endpoint('/mobile/api/library')(since=revision['catalog']) == {'music_revision': revision}
+    manager.edit_song('song-0', 0, track_number=27)
+    changed = endpoint('/mobile/api/library')(since=revision['catalog'])
+    assert changed['music_revision']['catalog'] > revision['catalog']
+    assert next(s for s in changed['songs'] if s['job_id']=='song-0')['track_number'] == 27
+    with pytest.raises(RuntimeError), connect(manager.db_path) as db:
+        db.execute('UPDATE music_metadata SET track_number=13')
+        raise RuntimeError('rollback')
+    assert endpoint('/v1/status')()['music_revision'] == changed['music_revision']
     assert len(library['songs']) == 204
     assert {w['name']:w['count'] for w in library['workspaces']} == {'测试 专辑':203,'Empty':0,'':1}
     assert str(tmp_path) not in json.dumps(library)

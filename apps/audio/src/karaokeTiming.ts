@@ -21,17 +21,17 @@ export function anchorWordBounds(line:Karaoke['lines'][number]) {
 export function lineTimingIssues(data:Karaoke):Map<number,string[]> {
  const issues=new Map<number,string[]>();
  const add=(i:number,message:string)=>issues.set(i,[...new Set([...(issues.get(i)||[]),message])]);
- let previous:{index:number;start:number;end:number}|null=null;
+ let previous:{index:number;end:number}|null=null;
  data.lines.forEach((line,i)=>{
   const {start_ms:start,end_ms:end}=line;
   if(start===null&&end===null)return;
-  if(start===null||!Number.isFinite(start)||start<0||start>=data.duration_ms||(end!==null&&(!Number.isFinite(end)||end<=start||end>data.duration_ms))){add(i,`第 ${i+1} 行起止时间无效或超出音频时长`);return;}
-  if(previous&&start<previous.end){
+  if((start!==null&&(!Number.isFinite(start)||start<0||start>=data.duration_ms))||(end!==null&&(!Number.isFinite(end)||end<=(start??0)||end>data.duration_ms))){add(i,`第 ${i+1} 行起止时间无效或超出音频时长`);return;}
+  if(previous&&start!==null&&start<previous.end){
    const message=`第 ${i+1} 行开始时间早于第 ${previous.index+1} 行结束时间`;
    add(previous.index,message);add(i,message);
   }
-  if(end!==null)previous={index:i,start,end};
-  let cursor=start;
+  if(end!==null)previous={index:i,end};
+  let cursor=start??0;
   for(const word of line.words){
    if(word.start_ms===null&&word.end_ms===null)continue;
    if(word.start_ms===null||word.end_ms===null||word.start_ms<cursor||word.end_ms<=word.start_ms||word.end_ms>(end??data.duration_ms)){add(i,`第 ${i+1} 行字词时间重叠、倒序或超出行范围`);break;}
@@ -45,6 +45,7 @@ export function correctLineOverlaps(data:Karaoke):Karaoke {
  for(let i=0;i<corrected.lines.length;i++){
   const line=corrected.lines[i];
   if(line.start_ms===null&&line.end_ms===null)continue;
+  if(line.start_ms===null&&line.end_ms!==null&&line.end_ms>0&&line.end_ms<=data.duration_ms)continue;
   if(line.start_ms!==null&&line.end_ms===null&&line.start_ms>=0&&line.start_ms<data.duration_ms)continue;
   if(line.start_ms===null||line.end_ms===null||line.start_ms<0||line.end_ms<=line.start_ms||line.end_ms>data.duration_ms)throw Error(`请先填写第 ${i+1} 行有效的起止时间`);
   if(i===0)continue;
@@ -70,11 +71,58 @@ export function correctLineOverlaps(data:Karaoke):Karaoke {
  if(remaining.size)throw Error([...remaining.values()][0][0]);
  return corrected;
 }
+export function fillMissingWordTimes(line:Karaoke['lines'][number]) {
+ const {words,start_ms:start,end_ms:end}=line;
+ // Clearing the whole line's word timing is an explicit editing operation.
+ if(words.every(w=>w.start_ms===null&&w.end_ms===null))return line;
+ const complete=words.every((word,i)=>word.start_ms!==null&&word.end_ms!==null&&word.end_ms>word.start_ms
+  &&(word.start_ms!==0||(i===0&&(start??0)===0)));
+ if(complete)return line;
+
+ // Position i is the boundary before word i. Both sides may have different
+ // timestamps at the same position (a real pause between two aligned words).
+ const anchors:{position:number;ms:number}[]=[];
+ function add(position:number,ms:number|null,lineEnd=false){
+  if(ms===null)return;
+  const last=anchors.at(-1);
+  if(last&&last.ms===ms){
+   // No gap for the missing words. Include the following word in the split,
+   // or the preceding word when the run touches the line end.
+   if(lineEnd)last.position=position;
+   return;
+  }
+  anchors.push({position,ms});
+ }
+ add(0,start);
+ for(const [index,word] of words.entries()){
+  const {start_ms:from,end_ms:to}=word;
+  if(from===to)continue;
+  if(from!==0||((start??0)===0&&(anchors.at(-1)?.ms??0)===0))add(index,from);
+  if(to!==0)add(index+1,to);
+ }
+ add(words.length,end,true);
+ // Keep conflicting nonzero anchors visible to the editor for manual correction.
+ if(anchors.some((point,i)=>i>0&&point.ms<anchors[i-1].ms))return line;
+ const filled=words.slice();
+ for(let i=1;i<anchors.length;i++){
+  const left=anchors[i-1],right=anchors[i],count=right.position-left.position;
+  if(count===0||right.ms-left.ms<count)continue;
+  for(let j=0;j<count;j++){
+   const index=left.position+j,word=words[index];
+   const from=left.ms+Math.round((right.ms-left.ms)*j/count);
+   const to=left.ms+Math.round((right.ms-left.ms)*(j+1)/count);
+   if(from!==word.start_ms||to!==word.end_ms)filled[index]={...word,start_ms:from,end_ms:to,needs_review:true};
+  }
+ }
+ return filled.some((word,i)=>word!==words[i])?{...line,words:filled,needs_review:true}:line;
+}
 export function playbackWords(line:Karaoke['lines'][number]) {
- if(line.start_ms===null||line.end_ms===null||line.end_ms<=line.start_ms||!line.words.every(word=>word.start_ms===null&&word.end_ms===null))return line.words;
- const characters=Array.from(line.words.map(word=>word.text).join(''));
- const duration=line.end_ms-line.start_ms;
- return characters.map((text,i)=>({text,start_ms:line.start_ms!+duration*i/characters.length,end_ms:line.start_ms!+duration*(i+1)/characters.length,needs_review:true}));
+ const {words,start_ms:start,end_ms:end}=line;
+ if(start===null||end===null||end<=start)return words;
+ if(!words.every(w=>w.start_ms===null&&w.end_ms===null))return fillMissingWordTimes(line).words;
+ const characters=Array.from(words.map(w=>w.text).join(''));
+ const boundary=(i:number)=>start+(end-start)*i/characters.length;
+ return characters.map((text,i)=>({text,start_ms:boundary(i),end_ms:boundary(i+1),needs_review:true}));
 }
 export function stageLineIndex(lines:Karaoke['lines'],time:number):number {
  const active=lines.findIndex(line=>line.start_ms!==null&&line.end_ms!==null&&time>=line.start_ms&&time<line.end_ms);
@@ -84,7 +132,7 @@ export function stageLineIndex(lines:Karaoke['lines'],time:number):number {
  let previous=-1;
  for(let i=0;i<next;i++){
   const end=lines[i].end_ms;
-  if(end!==null&&end<=time&&(previous<0||end>lines[previous].end_ms!))previous=i;
+  if(lines[i].start_ms!==null&&end!==null&&end<=time&&(previous<0||end>lines[previous].end_ms!))previous=i;
  }
  const gap=lines[next].start_ms!-(previous>=0?lines[previous].end_ms!:0);
  return gap<3000?(previous>=0?previous:next):-1;
@@ -99,18 +147,48 @@ export function lastLineAtPlayhead(lines:Karaoke['lines'],time:number):number {
  }
  return previous;
 }
-export function shiftLineStart(line:Karaoke['lines'][number],start:number|null) {
- if(start===null||line.start_ms===null){
-  if(start!==null&&line.end_ms!==null&&line.end_ms>start)return retimeLine(line,start,line.end_ms);
-  return {...line,start_ms:start,...(start===null&&line.end_ms===null?{words:line.words.map(word=>({...word,start_ms:null,end_ms:null,needs_review:true}))}:{})};
- }
- const delta=start-line.start_ms;
+export function shiftLine(line:Karaoke['lines'][number],delta:number) {
  const shifted=(ms:number|null)=>ms===null?null:ms+delta;
- return {...line,start_ms:start,end_ms:shifted(line.end_ms),words:line.words.map(word=>({...word,start_ms:shifted(word.start_ms),end_ms:shifted(word.end_ms)}))};
+ return {...line,start_ms:shifted(line.start_ms),end_ms:shifted(line.end_ms),words:line.words.map(word=>({...word,start_ms:shifted(word.start_ms),end_ms:shifted(word.end_ms)}))};
+}
+export function setLineStart(line:Karaoke['lines'][number],start:number|null) {
+ const end=line.end_ms,oldStart=line.start_ms??line.words[0]?.start_ms;
+ if(line.start_ms===null&&start!==null&&line.words.some(w=>w.start_ms===null||w.end_ms===null||w.start_ms===w.end_ms))
+  return anchorWordBounds(fillMissingWordTimes({...line,start_ms:start}));
+ if(start===null||oldStart==null||(end!==null&&start>=end))return {...line,start_ms:start};
+ const delta=start-oldStart;
+ const moved=anchorWordBounds({...shiftLine(line,delta),start_ms:start,end_ms:end});
+ if(end===null||end<=oldStart)return moved;
+ const exceedsEnd=moved.words.some(word=>
+  (word.start_ms!==null&&word.start_ms>=end)||(word.end_ms!==null&&word.end_ms>end)
+ );
+ if(!exceedsEnd)return moved;
+
+ // If a straight shift would push a word past the fixed end, fit the existing
+ // timing proportionally. Reserve a millisecond per timed word when rounding.
+ let remainingWords=line.words.filter(word=>word.start_ms!==null&&word.end_ms!==null).length;
+ if(end-start<remainingWords)return {...line,start_ms:start};
+ const scale=(ms:number)=>start+Math.round((ms-oldStart)*(end-start)/(end-oldStart));
+ let cursor=start;
+ const words=line.words.map(word=>{
+  if(word.start_ms===null||word.end_ms===null){
+   return {...word,start_ms:word.start_ms===null?null:scale(word.start_ms),
+    end_ms:word.end_ms===null?null:scale(word.end_ms)};
+  }
+  remainingWords--;
+  const latestEnd=end-remainingWords;
+  const wordStart=Math.min(latestEnd-1,Math.max(cursor,scale(word.start_ms)));
+  const wordEnd=Math.min(latestEnd,Math.max(wordStart+1,scale(word.end_ms)));
+  cursor=wordEnd;
+  return {...word,start_ms:wordStart,end_ms:wordEnd};
+ });
+ return anchorWordBounds({...line,start_ms:start,words});
 }
 export function retimeLine(line:Karaoke['lines'][number],start:number,end:number) {
  if(line.words.every(word=>word.start_ms===null&&word.end_ms===null))return {...line,start_ms:start,end_ms:end};
  const oldStart=line.start_ms,oldEnd=line.end_ms;
+ if((oldStart===null||oldEnd===null)&&line.words.some(w=>w.start_ms===null||w.end_ms===null||w.start_ms===w.end_ms))
+  return fillMissingWordTimes({...line,start_ms:start,end_ms:end});
  const known=oldStart!==null&&oldEnd!==null&&oldEnd>oldStart&&line.words.every(w=>w.start_ms!==null&&w.end_ms!==null);
  const total=line.words.reduce((n,w)=>n+Math.max(1,w.text.length),0);let offset=0;
  return {...line,start_ms:start,end_ms:end,words:line.words.map(w=>{

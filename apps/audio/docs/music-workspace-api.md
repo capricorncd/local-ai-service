@@ -67,13 +67,17 @@ Invoke-RestMethod -Method Patch -Uri "$base/v1/music/workspaces/$album/details" 
 | `PUT` | `/v1/music/workspaces/{name}/songs/{job_id}/{index}/lead` | 设置该曲为唯一主打歌 |
 | `DELETE` | `/v1/music/workspaces/{name}/lead` | 清除主打歌设置 |
 
-这些接口返回专辑歌曲数组；每项包含 `job_id`、`song_index`、`title`、预留的 `position` 排序字段，以及 `is_lead` 主打歌标记。加入时自动分配顺序；排序和主打歌的页面操作尚未开放。工作区改名保留专辑归属，歌曲移到其他工作区时自动移出原专辑。
+这些接口返回专辑歌曲数组；每项包含 `job_id`、`song_index`、`title`、加入专辑时分配的 `position`、可编辑的歌曲序号 `track_number` 和主打歌标记 `is_lead`。默认按加入顺序返回。工作区改名保留专辑归属，歌曲移到其他工作区时自动移出原专辑。
 
 ## 工作区与歌曲信息
 
 `GET /v1/music/workspaces` 返回工作区名称数组。`POST /v1/music/workspaces` 接收 `{"name":"One More Replay"}`，首次成功 201 `{"name":"One More Replay"}`，重名 409。rename 返回 200 `{name}`，同步专辑关系及歌曲分组。
 
 `PUT /v1/music/jobs/{job_id}/songs/{index}` 接收 `{"title":"歌名","group":"工作区名称","notes":"歌曲说明或备注\n支持多行"}`，返回更新后的完整 Job。`notes` 为可选字符串，不设字数上限；省略或传 `null` 保留原备注，传 `""` 清空。备注保存在每首歌曲的 `song_metadata["索引"].notes` 中，生成歌曲和外部导入歌曲均支持，改名、移动工作区及重启后仍保留。title 最多 120 字，group 最多 60 字；group 为空表示无分组，非空工作区自动创建。与加入专辑是两个独立操作，不能用专辑 songs 接口移动歌曲分组。
+
+`PATCH /v1/music/jobs/{job_id}/songs/{index}` 支持单独或同时修改 `title`、`track_number` 和 `song_type`，返回更新后的 Job。示例请求体为 `{"track_number":7,"song_type":"cover"}`。序号使用 0 到 999 的整数，默认 0，在界面显示为 `000` 到 `999`。序号可以重复，选择按序号排序时，同号歌曲按歌名自然顺序排列。尚未加入专辑的歌曲也可编号。类型可选 `original` 或 `cover`，未手动指定时沿用原有来源判定。读取结果见 `song_metadata["索引"]`，旧任务没有该索引的元数据时使用默认序号。原有 PUT 接口也接受这两个可选字段。
+
+桌面音乐库和手机歌曲列表会自动读取外部 API 已提交的更改。打开页面后可继续使用当前筛选和排序。桌面沿用约 2.5 秒的状态轮询读取 `music_revision`，手机在前台按相同间隔检查版本，回到前台也会检查。批量操作无需逐首通知界面。
 
 `PUT /v1/music/jobs/{job_id}/songs/{index}/annotation` 接收 `{"rating":5,"favorite":true}` 并返回同形对象；两字段均必填，rating 必须为 0..5 的严格整数，favorite 为严格布尔值。`POST /v1/music/jobs/{job_id}/songs/{index}/played` 无请求体，返回 `{played_indices:[0]}`，应在实际播放开始后调用。
 

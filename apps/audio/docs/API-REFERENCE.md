@@ -5,7 +5,7 @@
 
 [总入口](../../../API.md) · [调用指南](API.md)
 
-共 123 个方法 / 路径组合（含注明的内部接口）。
+共 128 个方法 / 路径组合（含注明的内部接口）。
 路径参数见每项参数表；`index` 为从 0 开始的索引。表中未列出的运行期交叉校验见调用指南。
 默认值中的 `<APP_ROOT>` / `<PROJECT_ROOT>` / `<PYTHON>` 为部署相关路径；默认值为 `—` 的可选字段可能由工厂生成或运行时补齐，不能据此发送 null。
 JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状态以行为说明为准，不能仅凭 HTTP 2xx 判定生成成功。
@@ -18,6 +18,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | DELETE | `/internal/music/jobs/{job_id}/songs/{index}` | 桌面回收歌曲，返回 `{job_id,audio_index,trashed,deleted_indices}`；外部导入只隐藏记录，不移动外部音频。 |
 | DELETE | `/internal/music/jobs/{job_id}/songs/{index}/{mode}` | 桌面歌曲列表删除。record 仅移除歌曲记录。directory 将歌曲的独立目录整体移入系统回收站，并移除记录。共用目录、导入根目录或被任务占用的目录返回 409。回收失败时保留记录。成功返回 `{job_id,audio_index,trashed,deleted_indices}`。 |
 | DELETE | `/internal/tts/breeze/download` | 请求停止 Breeze 下载，返回下载状态快照；进度亦可通过 /v1/tts/models 查询。 |
+| DELETE | `/internal/tts/jobs/{job_id}` | 桌面端回收已结束的 TTS 任务，返回 `{job_id,trashed:true}`。将任务的生成目录及文件移入系统回收站，随后从任务记录中移除。上传的参考音频保留。回收失败时保留任务记录。 |
 | DELETE | `/v1/jobs/{job_id}` | 取消任务，200 返回 Job；是取消而非删除历史，终态任务返回 409。 |
 | DELETE | `/v1/music/jobs/{job_id}/songs/{index}/covers/{cover_id}` | 管理 Bearer；软删除封面版本并返回列表，保留原图数据；移除当前版本后回退专辑封面。 |
 | DELETE | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}` | 200 DeletedTranslation；逻辑隐藏，保留历史内容。 |
@@ -27,7 +28,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/mobile` | 公开页面入口，307 重定向 /mobile/；不授权内容接口。 |
 | GET | `/mobile/` | 公开手机页面外壳；静态文件未构建时 503；实际内容仍需独立手机 Bearer。 |
 | GET | `/mobile/api/cover` | 独立手机 Bearer；查询参数 name，返回专辑封面图片，缺失时 404。 |
-| GET | `/mobile/api/library` | 独立手机 Bearer；返回 {workspaces,albums,songs}。工作区 count 为全部可见成功歌曲数，专辑 count 仅收录歌曲；两类目录各含独立 rating/favorite 和 created。songs 含完整历史及导入、评分收藏、in_album、language、created、cover_id；不含本机路径及生成提示词。 工作区另含 updated：全部未删除歌曲中最大 job.created（Unix 秒），空工作区为 null；工作区日期排序使用 updated，created 保留。 |
+| GET | `/mobile/api/library` | 独立手机 Bearer；返回 {workspaces,albums,songs,music_revision}。查询参数 since 等于当前 catalog 版本时只返回 music_revision。工作区 count 为全部可见成功歌曲数，专辑 count 仅收录歌曲；两类目录各含独立 rating/favorite 和 created。songs 含完整历史及导入、评分收藏、in_album、language、created、cover_id；不含本机路径及生成提示词。 工作区另含 updated：全部未删除歌曲中最大 job.created（Unix 秒），空工作区为 null；工作区日期排序使用 updated，created 保留。 |
 | GET | `/mobile/api/songs/{job_id}/{index}/cover` | 独立手机 Bearer；返回选定歌曲封面图片，未指定时继承当前工作区专辑封面；都没有时 404。 |
 | GET | `/mobile/api/songs/{job_id}/{index}/lyrics` | 独立手机 Bearer。返回 {lyrics,lines,translations,vocal_colors}。每行包含 text、start_ms、end_ms；有字词数据时包含 words（text、start_ms、end_ms），无效或越出本行的字词时间返回 null。有声部标记时另含 vocal_parts。读取最新有效音源的时间轴和未删除的翻译。 |
 | GET | `/mobile/stream/{ticket}` | 单曲票据授权，返回音频 FileResponse，支持 HTTP Range；过期、撤销、歌曲被删除或文件丢失时 404。 |
@@ -54,6 +55,7 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/generation-model` | 返回 {models,model_id,original_id}。缺少原始模型的歌曲可以补选，分轨默认继承来源歌曲的模型。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations` | 返回 LyricTranslationList，仅可见翻译，语言唯一且大小写无关。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 返回 `{job: Job&#124;null}`，仅取未标记音源过期的最新关联歌词任务。 |
+| GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics-versions` | 列出当前播放音频同目录的歌词对齐 JSON。返回 default 和 versions（id、name、can_restore），没有对齐时返回空列表。目录读写失败时返回 warning。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/lyrics/text` | 读取该录音原歌词及 sha256。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions` | 返回该录音的可用音频文件列表 versions（id、name）和当前默认的版本 ID default。 |
 | GET | `/v1/music/jobs/{job_id}/songs/{index}/story` | 返回 `{projects,plans,karaoke_ready,title}`；需要运行剧本服务，项目不可读 409，服务不可达 503。 |
@@ -62,17 +64,18 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | GET | `/v1/music/lora-options` | 返回 `{providers,directory,directory_exists,files}`；files 含 id/name/targets/error，目录缺失时为空。 |
 | GET | `/v1/music/workspaces` | 默认返回按创建时间和名称排序的工作区名称数组。details=true 返回 {name,created,updated} 数组。updated 是当前全部未删除歌曲最大 job.created（Unix 秒），空工作区为 null。启动时补齐，歌曲增删移动后同步。summary=true 优先于 details，返回按名称排序的 {name,count,updated} 数组，包含未分组和空工作区。 |
 | GET | `/v1/music/workspaces/{name}/details` | 返回 {name,title,description,genre,cover,created,updated}，cover 是 data URL 或 null；name 与专辑 title 独立。updated 为工作区最新未删除歌曲的创建日期，空工作区为 null；created 是工作区创建时间。 |
-| GET | `/v1/music/workspaces/{name}/songs` | 返回已加入专辑的 `{job_id,song_index,title,position,is_lead}` 数组，按 position 排序，不是工作区全部歌曲。 |
+| GET | `/v1/music/workspaces/{name}/songs` | 返回已加入专辑的 `{job_id,song_index,title,position,track_number,is_lead}` 数组，按 position 排序，不是工作区全部歌曲。 |
 | GET | `/v1/playback/{ticket}` | 无需 Bearer；凭文件专属 ticket 返回音频并支持 Range，过期/文件失效为 404。不要公开票据。 |
 | GET | `/v1/sounds` | 分页返回 `{total,items}`，items 含 id/root/path/name/category/size/modified/url；category 精确匹配，q 不区分大小写匹配文件名。 |
 | GET | `/v1/sounds/{sound_id}/audio` | 返回音效原文件并支持 Range；文件移出配置根目录或不存在为 404。 |
-| GET | `/v1/status` | HTTP 200 `{services, gpu_policy, current_job, queued}`；services 按服务名给出状态和配置问题。 |
+| GET | `/v1/status` | HTTP 200 `{services, gpu_policy, current_job, queued, music_revision}`。music_revision 中的 catalog、covers、lyrics、models、recordings 是各类音乐库数据的变更版本。 |
 | GET | `/v1/tts/models` | 返回 `{models, download}`；各模型包含 id/status/modes 及语言、音色或配置问题，download 是显式下载进度。 |
 | GET | `/v1/voices` | 音色数组；每项包含 id、显示信息、vc_available 和 preview_url，未准备的预览为 null。 |
 | GET | `/v1/voices/{voice_id}/audio` | 返回预设 WAV；未知音色 404，参考未准备 503。 |
 | PATCH | `/mobile/api/songs/{job_id}/{index}/annotation` | 独立手机 Bearer；至少提供 rating（严格整数 0..5）或 favorite（严格布尔）之一；原子更新显式字段，返回 {rating,favorite}，与桌面共用数据。 |
 | PATCH | `/v1/music/collections/{kind}/annotation` | 管理 Bearer；JSON {name,rating?,favorite?}，至少提供一个标记字段。严格整数评分 0..5、严格布尔收藏；原子更新显式字段，返回 {rating,favorite}。0 清除评分，false 取消收藏，不批量修改歌曲。 |
 | PATCH | `/v1/music/generation-models/{model_id}` | 传入 {name} 修改模型显示名，返回 {id,name}。已使用该模型的歌曲同步显示新名称。 |
+| PATCH | `/v1/music/jobs/{job_id}/songs/{index}` | 单独或同时更新歌名 title、三位歌曲序号 track_number（整数 0..999）、歌曲类型 song_type（original 或 cover），返回更新后的 Job。未传字段保留原值。 |
 | PATCH | `/v1/music/workspaces/{name}/details` | 仅更新显式传入的专辑字段，返回 details；至少一个有效字段，显式 null 无效。 |
 | POST | `/internal/music/reference` | 上传参考音频生成音乐，固定 202 Job；保留 source_song 来源快照。 |
 | POST | `/internal/music/regenerate` | 按编辑后的 ABC 再生成，固定 202 Job；来源须为已完成且有效的音乐曲谱。 |
@@ -98,11 +101,12 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | POST | `/v1/music/generation-models` | 传入 {name} 新增模型，返回 201 {id,name}。名称重复返回 409。 |
 | POST | `/v1/music/imports` | 批量登记本地音频引用；HTTP 200 `{added,skipped,songs:[{source_key,id,status}],backup}`，status 为 added/existing/deleted。不复制源音频，按 source_key 幂等跳过。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/analysis` | 202 Job；复用未完成任务或未过期成功结果，force=true 可重做成功结果。 |
-| POST | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit` | 裁剪拼接/淡入淡出/增益，返回 `{saved,duration,backup,job}`。默认保留原件，overwrite=true 不保留备份；409 表示源变化/并发/保存失败。 |
+| POST | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit` | 裁剪拼接、淡入淡出和音量编辑，返回 `{saved,duration,backup,job}`。片段和整曲的 gain_db 相加，muted=true 将对应范围设为静音并保留时长。音量与淡入淡出保留歌词时间，裁剪会同步换算行和字词时间。默认保留原件，overwrite=true 不保留备份。409 表示源变化/并发/保存失败。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/audio-edit/loudness` | 使用相同的 AudioEdit 剪辑参数和源文件 revision，只读测量，overwrite 对测量无影响。源文件版本变化返回 409。返回 original 和 edited，分别给出原文件和当前剪辑编码前的 integrated_lufs（整曲综合响度）与 true_peak_dbtp（真峰值）。静音等无法测量时相应字段为 null。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/covers` | 管理 Bearer；JSON {name?,cover_base64,cover_mime}，PNG/JPEG/WebP 最多 5 MB，201 返回 {id,...封面列表}；上传新增版本，不自动选定，保留原图字节和元数据。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations` | 201 LyricTranslation；重复有效语言 409；已隐藏语言可重新创建。 |
-| POST | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 固定异步返回 202 Job；使用歌曲当前默认播放文件；复用音源相同的 queued/running/succeeded 歌词任务，否则创建。 |
+| POST | `/v1/music/jobs/{job_id}/songs/{index}/lyrics` | 使用歌曲当前默认音频，返回 202 Job。同一音源的排队中和运行中任务始终复用。默认复用已成功的任务，force=true 时创建新的整首对齐任务并保留旧记录。 |
+| POST | `/v1/music/jobs/{job_id}/songs/{index}/lyrics-versions/refresh` | 重新扫描当前音频对应的歌词对齐文件，补齐缺失的当前版。返回值与歌词对齐版本列表相同。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions/refresh` | 重新读取歌曲目录，更新可播放文件列表。返回值与列表接口相同。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/played` | 幂等记录播放，返回 `{played_indices}`；应在实际开始播放后调用。 |
 | POST | `/v1/music/jobs/{job_id}/songs/{index}/story` | 传完整音频和歌词快照到剧本服务，200 `{created,overwritten,plan,replayed?}`；transfer_id 为重试稳定 UUID，409 按 code 区分 karaoke_missing/already_sent/revision_conflict。 |
@@ -127,12 +131,13 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 | PUT | `/v1/config/vocal-colors` | 保存共享声部配色，立即生效。请求和响应均为 {female,male}，颜色使用 #RRGGBB。 |
 | PUT | `/v1/lyrics/jobs/{job_id}/timing` | JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`，须匹配原行数，允许保留原字、标点的重新分词，分词空白按原歌词还原。显式修改原文时同时传该行 edit_from_text（修改前的行文本）、新 text 和拼合后与新词一致的 words，成功后同步更新对应歌曲原文。有效行范围优先保留；显式 end_ms:null 表示结束时间尚未设置，可保存且不从字词或试听回退推算。返回更新的 Job 并重写字幕导出；JSON 保留未完整定时行，LRC/SRT/ASS 跳过这些行。lines[].vocal_parts 可保存 male/female/chorus 多选声部；[] 清空，省略则保留已有标记。lines[].vocal_delivery 可单选 sung（唱）或 spoken（说），省略时保留已有值，旧行默认为 sung。lines[].vocal_note 为该行可选的演绎补充说明，省略则保留原值，传入空字符串可清空。 |
 | PUT | `/v1/music/analysis/{analysis_id}/timeline` | 提交 TimelineEdit，返回更新后的 `{job,timeline,revision,stale}`；版本冲突/音源过期/未完成 409。 |
-| PUT | `/v1/music/jobs/{job_id}/songs/{index}` | 写入 SongMetadata 的 title/group 及可选 notes，返回更新后的 Job；notes 是不限字数的多行说明／备注，省略或 null 保留原值，空字符串清空；移动工作区会移除原工作区的专辑成员关系。 |
+| PUT | `/v1/music/jobs/{job_id}/songs/{index}` | 写入 SongMetadata 的 title/group 及可选 track_number（整数 0..999）、song_type（original 或 cover）和 notes，返回更新后的 Job；notes 是不限字数的多行说明／备注，省略或 null 保留原值，空字符串清空；移动工作区会移除原工作区的专辑成员关系。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/annotation` | 写入严格整数 rating=0..5 和布尔 favorite；返回 `{rating,favorite}`。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/covers/selection` | 管理 Bearer；JSON {cover_id}，版本 ID 选定唯一歌曲封面，null 恢复专辑继承；返回封面列表。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/generation-model` | 传入 {model_id} 设置此音轨的模型，传入 null 恢复原始值，返回更新后的 {models,model_id,original_id}。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/language` | 管理 Bearer；JSON {language}，语言代码手动指定，null 恢复按原歌词识别；返回 {language,source}。人工指定不被后续批量识别覆盖。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyric-translations/{language}` | 200 更新后的 LyricTranslation；PUT 只更新歌词，语言由 URL 标识。 |
+| PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyrics-versions/default` | 传入 {version}，使用列表返回的版本 ID 恢复对齐数据和字幕。自动备份原当前版，返回刷新后的版本列表。文件不存在返回 404，格式、时长或当前对齐冲突返回 409。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/lyrics/text` | 使用 expected_lyrics_sha256 校验当前原文。recording_only=true 支持整篇修改，仅同步当前歌曲的原词和已有对齐时间轴。返回 lyrics、sha256、changed 和 timing_unchanged。原文版本过期返回 409。 |
 | PUT | `/v1/music/jobs/{job_id}/songs/{index}/playback-versions/default` | 传入 {version} 保存该录音的桌面端默认播放版本。返回 {default}。 |
 | PUT | `/v1/music/workspaces/{name}/details` | 完整保存专辑文字信息，返回 details；title 必须非空，未传封面时保留原封面。 |
@@ -198,6 +203,21 @@ JSON 错误通常为 `{"detail": ...}`；异步任务、文件响应和错误状
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
+| `x-desktop-key` | header | string | 否 | `""` | — |
+
+无请求体。
+
+### DELETE /internal/tts/jobs/{job_id}
+
+桌面端回收已结束的 TTS 任务，返回 `{job_id,trashed:true}`。将任务的生成目录及文件移入系统回收站，随后从任务记录中移除。上传的参考音频保留。回收失败时保留任务记录。
+
+**桌面内部接口**：需要 `X-Desktop-Key`；普通 Bearer Token 无法调用，未在公共 OpenAPI 发布。
+
+实现：`apps/audio/server/app.py` → `trash_tts_job`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
 | `x-desktop-key` | header | string | 否 | `""` | — |
 
 无请求体。
@@ -312,9 +332,13 @@ HTTP 200 `{status: ok, app: local-ai-service, version}`；无需认证，不代�
 
 ### GET /mobile/api/library
 
-独立手机 Bearer；返回 {workspaces,albums,songs}。工作区 count 为全部可见成功歌曲数，专辑 count 仅收录歌曲；两类目录各含独立 rating/favorite 和 created。songs 含完整历史及导入、评分收藏、in_album、language、created、cover_id；不含本机路径及生成提示词。 工作区另含 updated：全部未删除歌曲中最大 job.created（Unix 秒），空工作区为 null；工作区日期排序使用 updated，created 保留。
+独立手机 Bearer；返回 {workspaces,albums,songs,music_revision}。查询参数 since 等于当前 catalog 版本时只返回 music_revision。工作区 count 为全部可见成功歌曲数，专辑 count 仅收录歌曲；两类目录各含独立 rating/favorite 和 created。songs 含完整历史及导入、评分收藏、in_album、language、created、cover_id；不含本机路径及生成提示词。 工作区另含 updated：全部未删除歌曲中最大 job.created（Unix 秒），空工作区为 null；工作区日期排序使用 updated，created 保留。
 
 实现：`apps/audio/server/music_mobile.py` → `library`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `since` | query | integer / null | 否 | — | — |
 
 无请求体。
 
@@ -616,6 +640,19 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 
 无请求体。
 
+### GET /v1/music/jobs/{job_id}/songs/{index}/lyrics-versions
+
+列出当前播放音频同目录的歌词对齐 JSON。返回 default 和 versions（id、name、can_restore），没有对齐时返回空列表。目录读写失败时返回 warning。
+
+实现：`apps/audio/server/lyrics_versions.py` → `list_lyrics_versions`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+无请求体。
+
 ### GET /v1/music/jobs/{job_id}/songs/{index}/lyrics/text
 
 读取该录音原歌词及 sha256。
@@ -714,7 +751,7 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 
 ### GET /v1/music/workspaces/{name}/songs
 
-返回已加入专辑的 `{job_id,song_index,title,position,is_lead}` 数组，按 position 排序，不是工作区全部歌曲。
+返回已加入专辑的 `{job_id,song_index,title,position,track_number,is_lead}` 数组，按 position 排序，不是工作区全部歌曲。
 
 实现：`apps/audio/server/app.py` → `music_album_songs`。
 
@@ -765,7 +802,7 @@ HTTP 200 单个 Job；不存在或已移入回收站返回 404。任务失败时
 
 ### GET /v1/status
 
-HTTP 200 `{services, gpu_policy, current_job, queued}`；services 按服务名给出状态和配置问题。
+HTTP 200 `{services, gpu_policy, current_job, queued, music_revision}`。music_revision 中的 catalog、covers、lyrics、models、recordings 是各类音乐库数据的变更版本。
 
 实现：`apps/audio/server/app.py` → `status`。
 
@@ -835,6 +872,19 @@ HTTP 200 `{services, gpu_policy, current_job, queued}`；services 按服务名�
 | `model_id` | path | integer | 是 | — | — |
 
 请求体：`application/json`，必填；[ModelName](#model-modelname)。
+
+### PATCH /v1/music/jobs/{job_id}/songs/{index}
+
+单独或同时更新歌名 title、三位歌曲序号 track_number（整数 0..999）、歌曲类型 song_type（original 或 cover），返回更新后的 Job。未传字段保留原值。
+
+实现：`apps/audio/server/app.py` → `patch_song`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[SongMetadataPatch](#model-songmetadatapatch)。
 
 ### PATCH /v1/music/workspaces/{name}/details
 
@@ -1140,7 +1190,7 @@ YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 20
 
 ### POST /v1/music/jobs/{job_id}/songs/{index}/audio-edit
 
-裁剪拼接/淡入淡出/增益，返回 `{saved,duration,backup,job}`。默认保留原件，overwrite=true 不保留备份；409 表示源变化/并发/保存失败。
+裁剪拼接、淡入淡出和音量编辑，返回 `{saved,duration,backup,job}`。片段和整曲的 gain_db 相加，muted=true 将对应范围设为静音并保留时长。音量与淡入淡出保留歌词时间，裁剪会同步换算行和字词时间。默认保留原件，overwrite=true 不保留备份。409 表示源变化/并发/保存失败。
 
 实现：`apps/audio/server/audio_editor.py` → `save`。
 
@@ -1194,9 +1244,23 @@ YuE2 生成音乐；wait=false 返回 202 Job 和 Location；wait=true 成功 20
 
 ### POST /v1/music/jobs/{job_id}/songs/{index}/lyrics
 
-固定异步返回 202 Job；使用歌曲当前默认播放文件；复用音源相同的 queued/running/succeeded 歌词任务，否则创建。
+使用歌曲当前默认音频，返回 202 Job。同一音源的排队中和运行中任务始终复用。默认复用已成功的任务，force=true 时创建新的整首对齐任务并保留旧记录。
 
 实现：`apps/audio/server/app.py` → `align_song_lyrics`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+| `force` | query | boolean | 否 | `false` | — |
+
+无请求体。
+
+### POST /v1/music/jobs/{job_id}/songs/{index}/lyrics-versions/refresh
+
+重新扫描当前音频对应的歌词对齐文件，补齐缺失的当前版。返回值与歌词对齐版本列表相同。
+
+实现：`apps/audio/server/lyrics_versions.py` → `list_lyrics_versions`。
 
 | 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
 | --- | --- | --- | --- | --- | --- |
@@ -1457,7 +1521,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 
 ### PUT /v1/music/jobs/{job_id}/songs/{index}
 
-写入 SongMetadata 的 title/group 及可选 notes，返回更新后的 Job；notes 是不限字数的多行说明／备注，省略或 null 保留原值，空字符串清空；移动工作区会移除原工作区的专辑成员关系。
+写入 SongMetadata 的 title/group 及可选 track_number（整数 0..999）、song_type（original 或 cover）和 notes，返回更新后的 Job；notes 是不限字数的多行说明／备注，省略或 null 保留原值，空字符串清空；移动工作区会移除原工作区的专辑成员关系。
 
 实现：`apps/audio/server/app.py` → `edit_song`。
 
@@ -1535,6 +1599,19 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 请求体：`application/json`，必填；[TranslationText](#model-translationtext)。
 
 声明的响应模型：HTTP 200，`application/json`，[LyricTranslation](#model-lyrictranslation)。
+
+### PUT /v1/music/jobs/{job_id}/songs/{index}/lyrics-versions/default
+
+传入 {version}，使用列表返回的版本 ID 恢复对齐数据和字幕。自动备份原当前版，返回刷新后的版本列表。文件不存在返回 404，格式、时长或当前对齐冲突返回 409。
+
+实现：`apps/audio/server/lyrics_versions.py` → `set_lyrics_default`。
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 限制 |
+| --- | --- | --- | --- | --- | --- |
+| `job_id` | path | string | 是 | — | — |
+| `index` | path | integer | 是 | — | — |
+
+请求体：`application/json`，必填；[PlaybackDefault](#model-playbackdefault)。
 
 ### PUT /v1/music/jobs/{job_id}/songs/{index}/lyrics/text
 
@@ -1629,6 +1706,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | `fade_in` | number | 否 | `0` | minimum=0.0；maximum=60.0 |
 | `fade_out` | number | 否 | `0` | minimum=0.0；maximum=60.0 |
 | `gain_db` | number | 否 | `0` | minimum=-24.0；maximum=24.0 |
+| `muted` | boolean | 否 | `false` | — |
 | `overwrite` | boolean | 否 | `false` | — |
 
 <a id="model-aukconfig"></a>
@@ -1733,6 +1811,8 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | --- | --- | --- | --- | --- |
 | `start` | number | 是 | — | minimum=0.0 |
 | `end` | number | 是 | — | exclusiveMinimum=0.0 |
+| `gain_db` | number | 否 | `0` | minimum=-24.0；maximum=24.0 |
+| `muted` | boolean | 否 | `false` | — |
 
 <a id="model-collectionannotation"></a>
 ### CollectionAnnotation
@@ -2291,9 +2371,22 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 
 | 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
 | --- | --- | --- | --- | --- |
+| `track_number` | integer / null | 否 | — | integer: minimum=0.0；maximum=999.0 |
+| `song_type` | `"original"`、`"cover"` / null | 否 | — | — |
 | `title` | string | 是 | — | minLength=1；maxLength=120 |
 | `group` | string | 否 | `""` | maxLength=60 |
 | `notes` | string / null | 否 | — | — |
+
+<a id="model-songmetadatapatch"></a>
+### SongMetadataPatch
+
+禁止未声明字段。
+
+| 字段 | 类型 | 必填 | 默认值 | 限制 / 说明 |
+| --- | --- | --- | --- | --- |
+| `track_number` | integer / null | 否 | — | integer: minimum=0.0；maximum=999.0 |
+| `song_type` | `"original"`、`"cover"` / null | 否 | — | — |
+| `title` | string / null | 否 | — | string: minLength=1；maxLength=120 |
 
 <a id="model-songmodel"></a>
 ### SongModel
@@ -2381,6 +2474,7 @@ JSON `{lines:[{start_ms?,end_ms?,words:[{start_ms,end_ms,needs_review?},...]}]}`
 | `speaker` | `"vivian"`、`"serena"`、`"uncle_fu"`、`"dylan"`、`"eric"`、`"ryan"`、`"aiden"`、`"ono_anna"`、`"sohee"` / null | 否 | — | — |
 | `language` | `"Auto"`、`"Chinese"`、`"English"`、`"Japanese"`、`"Korean"`、`"German"`、`"French"`、`"Russian"`、`"Portuguese"`、`"Spanish"`、`"Italian"` / null | 否 | — | — |
 | `reference_upload_id` | string / null | 否 | — | — |
+| `reference_range_ms` | array&lt;any&gt; / null | 否 | — | array: minItems=2；maxItems=2；原上传音轨的 [开始毫秒, 结束毫秒)，选区长度为 3000–30000 毫秒。 |
 | `reference_text` | string | 否 | `""` | maxLength=4000 |
 | `instruct` | string | 否 | `""` | maxLength=1000 |
 | `temperature` | number / null | 否 | — | number: minimum=0.1；maximum=2.0 |

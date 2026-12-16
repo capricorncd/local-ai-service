@@ -292,6 +292,8 @@ class TtsRequest(StrictModel):
     speaker: Speaker | None = None
     language: Language | None = None
     reference_upload_id: str | None = None
+    reference_range_ms: tuple[Annotated[int, Field(strict=True, ge=0)], Annotated[int, Field(strict=True, ge=0)]] | None = Field(
+        None, description='原上传音轨的 [开始毫秒, 结束毫秒)，选区长度为 3000–30000 毫秒。')
     reference_text: str = Field('', max_length=4000)
     instruct: str = Field('', max_length=1000)
     temperature: float | None = Field(None, ge=.1, le=2)
@@ -300,6 +302,10 @@ class TtsRequest(StrictModel):
 
     @model_validator(mode='after')
     def compatible_options(self):
+        if self.reference_range_ms is not None:
+            start, end = self.reference_range_ms
+            if not self.reference_upload_id or not 3000 <= end - start <= 30000:
+                raise ValueError('裁剪需要 reference_upload_id，所选片段须为 3–30 秒')
         if self.model == 'breeze-tts2':
             if self.speaker:
                 raise ValueError('Breeze 不支持 Qwen 预设 speaker，请使用 instruct 设计音色或上传参考音频')
@@ -348,11 +354,27 @@ class ScoreEditRequest(StrictModel):
         return self
 
 
-class SongMetadata(StrictModel):
+class SongTrackFields(StrictModel):
+    track_number: int | None = Field(None, strict=True, ge=0, le=999)
+    song_type: Literal['original', 'cover'] | None = None
+
+
+class SongMetadata(SongTrackFields):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=120)
     group: str = Field('', max_length=60)
     notes: Annotated[str, StringConstraints(strip_whitespace=False)] | None = None
+
+
+class SongMetadataPatch(SongTrackFields):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    title: str | None = Field(None, min_length=1, max_length=120)
+
+    @model_validator(mode='after')
+    def require_change(self):
+        if self.title is None and self.track_number is None and self.song_type is None:
+            raise ValueError('请提供歌名、歌曲序号或歌曲类型')
+        return self
 
 
 class MusicTranscribeRequest(StrictModel):

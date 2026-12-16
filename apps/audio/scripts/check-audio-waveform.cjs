@@ -39,7 +39,14 @@ for(let i=0;i<duration*rate;i++){
   page.on('pageerror',e=>errors.push(e.message));
   await page.route(origin+'/**',route=>{
    const url=new URL(route.request().url());
-   if(url.pathname==='/audio.wav')return route.fulfill({contentType:'audio/wav',body:wav});
+   if(url.pathname==='/audio.wav'){
+    const range=/bytes=(\d+)-(\d*)/.exec(route.request().headers().range||'');
+    if(range){
+     const start=Number(range[1]),end=Math.min(wav.length-1,range[2]?Number(range[2]):wav.length-1);
+     return route.fulfill({status:206,contentType:'audio/wav',headers:{'Content-Range':`bytes ${start}-${end}/${wav.length}`,'Accept-Ranges':'bytes'},body:wav.subarray(start,end+1)});
+    }
+    return route.fulfill({contentType:'audio/wav',headers:{'Accept-Ranges':'bytes'},body:wav});
+   }
    if(url.pathname==='/fixture.js')return route.fulfill({contentType:'application/javascript',body:js});
    if(url.pathname==='/fixture.css')return route.fulfill({contentType:'text/css',body:css});
    return route.fulfill({contentType:'text/html',body:'<html><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>'});
@@ -47,6 +54,52 @@ for(let i=0;i<duration*rate;i++){
   await page.goto(origin);
   const canvas=page.locator('canvas'),scroll=page.locator('.audio-wave-scroll');
   await canvas.waitFor();
+  const header=page.locator('.ui-dialog-header');
+  const footer=page.locator('.ui-dialog-footer');
+  const help=footer.getByRole('button',{name:'说明',exact:true});
+  const tooltip=page.getByRole('tooltip');
+  const instructions='点击波形定位，拖动选择区间，按 Delete 删除选区。空格键播放或暂停。向内拖动波形两端的控制点调整淡入或淡出。保存后修改版用于默认播放，裁剪时会自动调整行和字词时间。';
+  assert.ok(!(await header.innerText()).includes(instructions));
+  await help.hover();
+  await tooltip.waitFor();
+  assert.ok((await tooltip.innerText()).includes(instructions));
+  assert.ok((await tooltip.innerText()).includes('默认保留带 original 后缀的原音频备份'));
+  await header.hover();
+  await tooltip.waitFor({state:'hidden'});
+  await footer.getByRole('checkbox').focus();
+  await page.keyboard.press('Tab');
+  await tooltip.waitFor();
+  assert.equal(await help.getAttribute('aria-describedby'),await tooltip.getAttribute('id'));
+  await page.keyboard.press('Tab');
+  await tooltip.waitFor({state:'hidden'});
+  const zoom=page.getByLabel(/^波形缩放/);
+  const toStart=page.getByRole('button',{name:'滚动到开始位置'});
+  const toEnd=page.getByRole('button',{name:'滚动到结束位置'});
+  const player=page.locator('.audio-editor audio'),undo=page.getByRole('button',{name:'撤销',exact:true});
+  assert.equal(await zoom.inputValue(),await zoom.getAttribute('max'),'Open at maximum waveform zoom');
+  assert.equal(await scroll.evaluate(el=>el.scrollLeft),0);
+  await toEnd.click();
+  assert.ok(await scroll.evaluate(el=>Math.abs(el.scrollWidth-el.clientWidth-el.scrollLeft)<=1));
+  assert.equal(await player.evaluate(el=>el.currentTime),0,'Scrolling to the tail keeps the edit cursor in place');
+  const width=await scroll.evaluate(el=>el.clientWidth);
+  await canvas.click({position:{x:Math.floor(width/2),y:25}});
+  await page.waitForFunction(()=>document.querySelector('audio').currentTime>19.8);
+  const cutPoint=await player.evaluate(el=>el.currentTime);
+  assert.ok(cutPoint>19.8&&cutPoint<20);
+  await canvas.press('w');
+  await page.waitForFunction(end=>Math.abs(document.querySelector('audio').duration-end)<.002,cutPoint);
+  await toStart.click();
+  assert.equal(await scroll.evaluate(el=>el.scrollLeft),0);
+  await toEnd.click();
+  await canvas.click({position:{x:width-19,y:25}});
+  assert.ok(Math.abs(await player.evaluate(el=>el.currentTime)-cutPoint)<.002,'The end of the waveform follows the trimmed audio');
+  await undo.click();
+  await page.waitForFunction(()=>document.querySelector('audio').duration===20);
+  // Reopen without a selection overlay for the whole-track pixel and fade checks.
+  await page.reload();
+  await canvas.waitFor();
+  assert.equal(await zoom.inputValue(),'100');
+  await zoom.press('Home');
   const colors=()=>canvas.evaluate(el=>{const d=el.getContext('2d').getImageData(0,0,el.width,el.height).data,n={orange:0,red:0,cyan:0,purple:0,gray:0};for(let i=0;i<d.length;i+=4){const key=Array.from(d.slice(i,i+3)).join(',');if(key==='234,160,68')n.orange++;if(key==='239,92,93')n.red++;if(key==='126,209,236')n.cyan++;if(key==='180,186,255')n.purple++;if(key==='67,81,91')n.gray++;}return n;});
   assert.equal((await canvas.boundingBox()).height,120,'Waveform panel is half the previous height');
   const stripes=await canvas.evaluate(el=>{const ctx=el.getContext('2d');return Array.from({length:20},(_,i)=>Array.from(ctx.getImageData(23+i,108,1,1).data).join(','));});
@@ -58,13 +111,21 @@ for(let i=0;i<duration*rate;i++){
   },{time,y,height,duration});
   assert.deepEqual(await readColumn(3.5,109,2),['16,47,82','17,27,36'],'Silence ends at the plain background without a baseline');
   const nearLimit=await readColumn(11.5,22,87);
-  assert.equal(nearLimit.filter(rgb=>rgb==='234,160,68').length,2,'A just-above-threshold peak has a visible orange tip');
-  assert.equal(nearLimit.at(-1),'9,140,197','Only the peak tip changes color');
+  assert.equal(nearLimit.filter(rgb=>rgb==='234,160,68').length,2,'A just-above-threshold peak has a visible warning band');
+  assert.equal(nearLimit.at(-1),'9,140,197','The waveform below the threshold stays blue');
   assert.ok(!(await readColumn(10.5,22,87)).includes('234,160,68'),'Below -6 dBFS stays blue');
-  assert.ok((await readColumn(12.5,22,87)).includes('234,160,68'),'A -3.8 dBFS peak has an orange cap');
+  const detail=page.getByRole('checkbox',{name:/增强弱音细节/});
+  for(const enhanced of [true,false]){
+   await detail.setChecked(enhanced);
+   const columns=await Promise.all([11.5,12.5,17.5].map(time=>readColumn(time,22,87)));
+   const orange='234,160,68',floor=columns[0].lastIndexOf(orange);
+   assert.ok(floor>=0&&columns.every(column=>column.lastIndexOf(orange)===floor&&column[floor+1]==='9,140,197'),'All warning bands meet the blue bars at the same threshold');
+   assert.ok(columns[2].indexOf(orange)<columns[1].indexOf(orange)&&columns[1].indexOf(orange)<columns[0].indexOf(orange),'The warning band grows with the level above the threshold');
+  }
+  await detail.check();
   assert.equal((await colors()).red,0,'Audio below full scale has no clipping caps');
   const gain=page.getByLabel(/^音量增益/);
-  const controlsY=()=>page.locator('.audio-editor .actions').evaluate(el=>el.getBoundingClientRect().top);
+  const controlsY=()=>page.locator('.audio-editor').evaluate(el=>el.querySelector('audio').getBoundingClientRect().top);
   const initialControlsY=await controlsY();
   await gain.focus();await gain.press('ArrowRight');await gain.press('ArrowRight');
   assert.ok((await colors()).red>0,'Gain above full scale changes peak caps to red');
@@ -81,14 +142,13 @@ for(let i=0;i<duration*rate;i++){
   assert.equal(overflow[0],'16,47,82','Overflow leaves a gap below the ruler');
   assert.ok(overflow.slice(0,20).includes('239,92,93'),'Positive peaks extend above the full-scale line');
   await gain.press('ArrowLeft');await gain.press('ArrowLeft');
-  const player=page.locator('.audio-editor audio'),undo=page.getByRole('button',{name:'撤销',exact:true});
   const fadeIn=page.getByRole('slider',{name:'淡入（秒）'}),fadeOut=page.getByRole('slider',{name:'淡出（秒）'});
   assert.equal(await page.locator('.audio-editor input[type=number],.audio-clips,.audio-clip-delete').count(),0);
   assert.equal(await page.getByRole('button',{name:/删除选区/}).count(),0);
   // Keep exact seconds on physical pixels when exercising the public pointer controls.
   const setScale=d=>scroll.evaluate((el,d)=>{el.style.width=(d*40+40)+'px';},d);
   const point=async(time,y=80)=>{const r=await canvas.boundingBox();return [r.x+20+time*40,r.y+y];};
-  const clickAt=async time=>page.mouse.click(...await point(time,25));
+  const clickAt=async(time,y=25)=>page.mouse.click(...await point(time,y));
   const dragPixels=async(from,dx)=>{await page.mouse.move(...from);await page.mouse.down();await page.mouse.move(from[0]+dx,from[1],{steps:6});await page.mouse.up();};
   const dragHandle=async(handle,dx)=>{const r=await handle.boundingBox();await dragPixels([r.x+r.width/2,r.y+r.height/2],dx);};
   const waitDuration=async d=>{
@@ -140,17 +200,14 @@ for(let i=0;i<duration*rate;i++){
   await clickAt(1.5);await canvas.press('Space');
   await page.waitForFunction(()=>{const a=document.querySelector('.audio-editor audio');return !a.paused&&a.currentTime>=1.49&&a.currentTime<2;});
   await canvas.press('Space');
-  await clickAt(4);
-  await page.getByRole('button',{name:'从定位处试听原音频',exact:true}).click();
-  await page.waitForFunction(()=>{const a=document.querySelector('.audio-editor audio');return !a.paused&&a.duration===20&&a.currentTime>=10.99&&a.currentTime<12;});
-  await canvas.press('Space');await clickAt(2.5);
-  await page.getByRole('button',{name:'试听修改结果',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:/从定位处试听原音频|试听修改结果/}).count(),0);
+  await clickAt(2.5);await canvas.press('Space');
   await page.waitForFunction(()=>{const a=document.querySelector('.audio-editor audio');return !a.paused&&a.duration===6&&a.currentTime>=2.49&&a.currentTime<3.4;});
   await canvas.press('Space');
   await cutAt(6,'q');
   assert.ok(await page.getByRole('button',{name:'保存',exact:true}).isDisabled());
   for(const d of [6,7,7,10,17,20]){await undo.click();await waitDuration(d);}
-  const zoom=page.getByLabel(/^波形缩放/);await zoom.focus();await zoom.press('End');
+  await zoom.focus();await zoom.press('End');
   await page.waitForFunction(()=>document.querySelector('.audio-wave-track').style.width==='10000%');
   const sizes=await scroll.evaluate(el=>({view:el.clientWidth,track:el.scrollWidth,bitmap:el.querySelector('canvas').width}));
   assert.equal(sizes.view,sizes.bitmap,'100x zoom retains a viewport-sized bitmap');assert.ok(sizes.track>=sizes.view*99);
@@ -200,7 +257,96 @@ for(let i=0;i<duration*rate;i++){
   await page.getByRole('button',{name:'保存',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.savedEdit.clips),[{start:3,end:5},{start:8,end:13}],'Save keeps the original source coordinates after repeated timeline edits');
   assert.equal(await page.evaluate(()=>window.savedEdit.fade_in),2);assert.equal(await page.evaluate(()=>window.savedEdit.fade_out),3);
+
+  // A split without a cut used to keep playing the original URL even after local edits.
+  await page.reload();await canvas.waitFor();await zoom.press('Home');await waitDuration(20);
+  const splitAt=async t=>{await clickAt(t);await page.getByRole('button',{name:'在定位处分割'}).click();};
+  const levelText=()=>gain.getAttribute('aria-valuetext');
+  const preview=async()=>{
+   await page.waitForFunction(()=>{const a=document.querySelector('.audio-editor audio');return a.readyState>=1&&a.currentSrc.startsWith('blob:');});
+   return player.evaluate(async a=>{
+    const wav=await (await fetch(a.currentSrc)).arrayBuffer(),header=new DataView(wav);
+    const samples=new Int16Array(wav,44),stride=header.getUint32(24,true)*header.getUint16(22,true);
+    const peak=(from,to)=>{
+     let p=0;
+     for(let i=from*stride;i<to*stride;i++)p=Math.max(p,Math.abs(samples[i]));
+     return p/32768;
+    };
+    return [peak(1,2),peak(6,7),peak(16,17),peak(5,15)];
+   });
+  };
+  const topPixel=async time=>(await readColumn(time,22,1))[0];
+  const background='16,47,82',highlight='138,218,255';
+  await clickAt(9);
+  assert.equal(await topPixel(9),'255,255,255','A click moves the playhead');
+  assert.equal(await topPixel(6),background,'A single clip stays unhighlighted');
+  assert.equal(await gain.getAttribute('aria-label'),'音量增益 · 整曲');
+  await canvas.press('Delete');
+  assert.equal(await undo.isDisabled(),true,'Seeking in a single clip does not arm Delete');
+  await selectRange(5,15);
+  assert.equal(await topPixel(6),highlight);
+  assert.equal(await topPixel(18),background);
+  assert.equal(await gain.getAttribute('aria-label'),'音量增益 · 选区');
+  await gain.press('Home');
+  const range=await preview();
+  assert.ok(range[0]>0&&range[3]===0&&range[2]>0,'Only the dragged range is silent');
+  await undo.click();await waitDuration(20);
+  await splitAt(5);await splitAt(15);await clickAt(8);
+  assert.equal(await page.getByRole('button',{name:/^(整曲|片段 \d+)$/}).count(),0);
+  assert.equal(await gain.getAttribute('aria-label'),'音量增益 · 片段 2');
+  assert.equal(await topPixel(6),highlight,'Clicking a split clip highlights it');
+  assert.equal(await topPixel(18),background);
+  assert.equal(await levelText(),'100% (0 dB)');
+  for(let i=0;i<12;i++)await gain.press('ArrowLeft');
+  assert.equal(await levelText(),'50.1% (-6 dB)');
+  const reduced=await preview();
+  assert.ok(Math.abs(reduced[0]-.12)<.003&&Math.abs(reduced[1]-.55*10**(-6/20))<.003&&Math.abs(reduced[2]-.995)<.003);
+  const box=await gain.boundingBox();
+  await dragPixels([box.x+box.width*.38,box.y+box.height/2],-box.width*.45);
+  assert.equal(await levelText(),'0%');
+  const silent=await preview();
+  assert.deepEqual(silent,[reduced[0],0,reduced[2],0],'Only the middle clip is silent, including its first and last samples');
+  assert.equal(await player.evaluate(a=>a.duration),20);
+  assert.ok(!(await readColumn(7,50,59)).includes('9,140,197'),'Muted samples have no bars');
+  if(process.env.MUSIC_UI_SCREENSHOTS)await page.screenshot({path:path.join(process.env.MUSIC_UI_SCREENSHOTS,'audio-clip-volume.png')});
+  await clickAt(17);await canvas.press('Delete');await waitDuration(15);
+  await clickAt(2);await canvas.press('Delete');await waitDuration(10);
+  await clickAt(4);
+  assert.equal(await levelText(),'0%','The only remaining clip exposes its mute on the track slider');
+  await gain.press('ArrowRight');
+  assert.ok((await preview())[1]>0,'A single remaining muted clip can be turned back up');
+  for(const d of [10,15,20]){await undo.click();await waitDuration(d);}
+  await undo.click();
+  assert.equal(await levelText(),'50.1% (-6 dB)','One slider drag takes one undo');
+  await gain.press('Home');await gain.press('ArrowRight');
+  assert.ok((await preview())[1]>0,'Moving away from 0% restores sound');
+  await gain.press('Home');
+  await clickAt(2);assert.equal(await levelText(),'100% (0 dB)');
+  await clickAt(16);assert.equal(await levelText(),'100% (0 dB)');
+  await clickAt(10);assert.equal(await levelText(),'0%');
+  await clickAt(10,10);
+  assert.equal(await topPixel(6),background,'Clicking the ruler clears the selection');
+  assert.equal(await gain.getAttribute('aria-label'),'音量增益 · 整曲');
+  await gain.press('Home');assert.deepEqual(await preview(),[0,0,0,0]);
+  await undo.click();assert.deepEqual(await preview(),silent);
+  await gain.press('ArrowLeft');
+  const combined=await preview();
+  assert.ok(Math.abs(combined[0]-.12*10**(-.5/20))<.003&&combined[3]===0);
+  await splitAt(10);assert.equal(await levelText(),'0%','Splitting inherits the clip level');
+  await selectRange(6,7);await canvas.press('Delete');await waitDuration(19);
+  await selectRange(13,15);assert.equal(await levelText(),'多个值');
+  await gain.press('Home');
+  await page.getByRole('button',{name:'测量响度'}).click();
+  await measurement.getByText('-14.7',{exact:true}).waitFor();
+  const measured=await page.evaluate(()=>window.measuredEdit);
+  assert.equal(measured.gain_db,-.5);
+  assert.deepEqual(measured.clips.map(({start,end,muted})=>[start,end,!!muted]),[
+   [0,5,false],[5,6,true],[7,10,true],[10,14,true],[14,15,true],[15,16,true],[16,20,false],
+  ],'Range edits preserve source coordinates, previous levels and split points across a cut');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.savedEdit),{...measured,overwrite:false});
   assert.deepEqual(errors,[]);
-  console.log('Audio editor passed: bar spacing, clear silence, peak colors, fades, trimming, undo, zoom positioning and Alt + wheel panning.');
+  console.log('Audio editor passed: clip and track volume, silence, save and loudness, waveform, fades, trimming, undo and zoom.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

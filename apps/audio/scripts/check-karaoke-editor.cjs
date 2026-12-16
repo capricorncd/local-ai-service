@@ -27,6 +27,11 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   const alignment={id:new URLSearchParams(location.search).get('alignment')||'alignment',status:'succeeded',result:{files:['json','lrc','srt','ass'].map(format=>({url:'/karaoke.'+format,kind:'lyrics',format})),karaoke:{duration_ms:10000,lines}}};
   const song={job:{id:'song',result:{files:[{url:'/source.wav'}]}},index:0,title:'Manual timing fixture'};
   const state=new URLSearchParams(location.search).get('state');
+  if(state==='missing-first-word'){
+   lines[0]={text:'うしろ',vocal_parts:['male'],start_ms:1000,end_ms:1800,words:[
+    {text:'う',start_ms:null,end_ms:null},{text:'し',start_ms:1000,end_ms:1400},{text:'ろ',start_ms:1400,end_ms:1800}
+   ]};
+  }
   if(state==='legacy-spacing'){
    const text='君と　歩く';
    lines[0]={...lines[0],text,words:[{text,start_ms:1000,end_ms:3500}]};
@@ -78,8 +83,10 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
    }
    if(route.endsWith('/timing')){window.saveCalls=(window.saveCalls||0)+1;if(window.saveFails)throw Error('Fixture save failed');const value=JSON.parse(options.body);if(window.holdSave)await new Promise(resolve=>{window.finishSave=()=>{window.holdSave=false;resolve();};});window.saved=value;alignment.result.karaoke=value;return {...alignment};}
    if(route==='/v1/jobs/alignment')return ++polls===1?{id:'alignment',status:'running'}:alignment;
+   if(route==='/v1/jobs/new-alignment')return {...alignment,id:'new-alignment'};
    if(options?.method==='POST'){
     window.alignmentPosts++;
+    if(route.endsWith('/lyrics?force=true'))return {id:'new-alignment',status:'queued'};
     return new Promise(resolve=>{window.finishSubmission=()=>resolve({id:'alignment',status:'queued'});});
    }
    if(state==='read-error'&&reads++===0)throw Error('Fixture read failed');
@@ -184,12 +191,12 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   const step=page.getByRole('combobox',{name:'方向键步长',exact:true});
   assert.equal(await step.inputValue(),'500','Default step remains 0.5s');
   await firstStart.press('ArrowUp');
-  assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.500','00:01.625','00:02.000','00:03.000']);
-  assert.equal(await firstEnd.inputValue(),'00:03.000');
+  assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.500','00:01.625','00:02.000','00:03.500']);
+  assert.equal(await firstEnd.inputValue(),'00:03.500');
   await step.selectOption('100');await firstStart.press('ArrowDown');
-  assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.600','00:01.725','00:02.100','00:03.100']);
+  assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.600','00:01.725','00:02.100','00:03.500']);
   await step.selectOption('200');await firstStart.press('ArrowUp');
-  assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.400','00:01.525','00:01.900','00:02.900']);
+  assert.deepEqual(await wordTimes(rows.nth(0)),['00:00.400','00:01.525','00:01.900','00:03.500']);
   await firstStart.fill('00:01.000');await firstStart.blur();
   assert.deepEqual(await wordTimes(rows.nth(0)),['00:01.000','00:02.125','00:02.500','00:03.500']);
   for(const [name,icon] of [['当前时间作为开始','arrow-left-to-line'],['当前时间作为结束','arrow-left-from-line']]){
@@ -202,9 +209,9 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await seek(3.75);await setEnd.click();
   assert.equal(await firstEnd.inputValue(),'00:03.750');
   await seek(3.5);await setEnd.click();
-  await seek(2);
+  await seek(1.8);
   await rows.nth(0).getByRole('button',{name:'当前时间作为开始',exact:true}).click();
-  assert.deepEqual(await wordTimes(rows.nth(0)),['00:02.000','00:03.125','00:03.500','00:04.500']);
+  assert.deepEqual(await wordTimes(rows.nth(0)),['00:01.800','00:02.925','00:03.300','00:03.500']);
   await firstStart.fill('00:01.000');await firstStart.blur();
   await seek(1.5);
   await current.filter({hasText:'I strike a match'}).waitFor();
@@ -256,10 +263,31 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await saveAndReopen();
   await page.getByRole('button',{name:'手动校正',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.saved.lines[0].start_ms),1200);
-  assert.equal(await page.evaluate(()=>window.saved.lines[0].end_ms),3700);
-  assert.deepEqual(await page.evaluate(()=>window.saved.lines[0].words.map(w=>[w.start_ms,w.end_ms])),[[1200,2325],[2700,3700]],'Enter saves the pending start shift without stale word overrides');
+  assert.equal(await page.evaluate(()=>window.saved.lines[0].end_ms),3500);
+  assert.deepEqual(await page.evaluate(()=>window.saved.lines[0].words.map(w=>[w.start_ms,w.end_ms])),[[1200,2325],[2700,3500]],'Enter saves the start shift with the original end');
   assert.equal(await page.evaluate(()=>window.saved.lines[2].start_ms),7500);
-  assert.equal(await page.evaluate(()=>window.saved.lines[2].end_ms),9500);
+  assert.equal(await page.evaluate(()=>window.saved.lines[2].end_ms),8000);
+  assert.deepEqual(await page.evaluate(()=>window.saved.lines[2].words.map(w=>[w.start_ms,w.end_ms])),[[7500,7725],[7800,8000]]);
+  const rerunButton=page.getByRole('button',{name:'重新对齐',exact:true});
+  const rerunDialog=page.getByRole('dialog',{name:'重新对齐',exact:true});
+  assert.ok(await rerunButton.evaluate(button=>{
+   const footer=button.closest('.ui-dialog-footer');
+   const right=footer.getBoundingClientRect().right-parseFloat(getComputedStyle(footer).paddingRight);
+   return Math.abs(right-button.getBoundingClientRect().right)<=1;
+  }),'Whole-song realignment sits at the right edge of the preview footer');
+  await rerunButton.click();
+  await rerunDialog.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.alignmentPosts),0,'Cancelling keeps the current alignment');
+  await page.getByRole('button',{name:'手动校正',exact:true}).click();
+  await firstStart.waitFor();
+  assert.equal(await rerunButton.count(),0,'Whole-song realignment is hidden in manual correction');
+  await saveAndReopen();
+  await rerunButton.click();
+  await rerunDialog.getByRole('button',{name:'确定',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'排队中'}).waitFor();
+  assert.equal(await rerunButton.count(),0,'A pending whole-song alignment cannot be submitted twice');
+  await rerunButton.waitFor();
+  assert.equal(await page.evaluate(()=>window.alignmentPosts),1);
   await page.goto(origin+'/?state=empty',{waitUntil:'domcontentloaded'});
   await page.getByRole('button',{name:'执行',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.alignmentPosts),0,'Opening an unaligned song only queries existing results');
@@ -347,7 +375,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.getByRole('status').filter({hasText:'已恢复未保存的歌词校正草稿'}).waitFor();
   assert.equal(await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).inputValue(),'00:01.400');
   assert.equal(await lineOne.locator('.karaoke-edit-word input').first().inputValue(),'00:01.400');
-  assert.equal(await lineOne.locator('.karaoke-edit-word input').last().inputValue(),'00:03.900');
+  assert.equal(await lineOne.locator('.karaoke-edit-word input').last().inputValue(),'00:03.500');
   await page.getByRole('button',{name:'保存',exact:true}).click();
   assert.equal(await page.evaluate(()=>localStorage.getItem('local-ai-karaoke-edit-v1:alignment')),null,'A successful save clears the draft');
   await page.goto(origin+'/?state=recovered');
@@ -379,7 +407,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.locator('.karaoke-editor').evaluate(form=>form.requestSubmit());
   assert.equal(await page.evaluate(()=>window.saveCalls),1);
   assert.equal(await page.evaluate(()=>window.saved.lines[0].start_ms),1100);
-  assert.equal(await page.evaluate(()=>window.saved.lines[0].end_ms),3600,'Repeated save does not apply the pending shift twice');
+  assert.equal(await page.evaluate(()=>window.saved.lines[0].end_ms),3500,'Repeated save keeps the original end');
   await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).fill('00:01.200');
   await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).blur();
   await page.evaluate(()=>window.saveFails=true);
@@ -402,7 +430,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.equal(await firstStart.inputValue(),'00:01.000','The first line has no previous end to copy');
   await keyboardStart.fill('00:00.000');await keyboardStart.press('Tab');
   assert.equal(await keyboardStart.inputValue(),'00:03.500');
-  assert.equal(await rowTwoEnd.inputValue(),'00:05.500','Start Tab preserves the existing duration');
+  assert.equal(await rowTwoEnd.inputValue(),'00:05.000','Start Tab preserves the existing end');
   assert.equal(await lineTwo.getByRole('button',{name:'当前时间作为开始',exact:true}).evaluate(el=>el===document.activeElement),true,'Tab still advances keyboard focus');
   await keyboardStart.fill('00:04.000');await keyboardStart.press('Shift+Tab');
   assert.equal(await keyboardStart.inputValue(),'00:04.000','Shift+Tab does not copy the neighboring timestamp');
@@ -416,8 +444,8 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await keyboardEnd.fill('');await keyboardEnd.blur();
   assert.equal(await lineOne.getByRole('button',{name:'试听第 1 行',exact:true}).isEnabled(),true);
   await lineOne.getByRole('button',{name:'试听第 1 行',exact:true}).click();
-  await audio.evaluate(el=>{el.currentTime=5.99;});
-  await page.waitForFunction(()=>document.querySelector('audio').paused&&Math.abs(document.querySelector('audio').currentTime-6)<.02);
+  await audio.evaluate(el=>{el.currentTime=4.99;});
+  await page.waitForFunction(()=>document.querySelector('audio').paused&&Math.abs(document.querySelector('audio').currentTime-5)<.02);
   assert.equal(await keyboardEnd.inputValue(),'','Preview fallback never writes an end time');
   await keyboardStart.fill('00:04.200');await keyboardStart.press('Tab');
   assert.equal(await keyboardStart.inputValue(),'00:04.200','Unknown previous end does not overwrite the current start');
@@ -464,7 +492,11 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.goto(origin+'/?state=missing-end');
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   const originalWordTimes=await lineOne.locator('.karaoke-edit-word input').evaluateAll(inputs=>inputs.map(input=>input.value));
-  await keyboardEnd.fill('');
+  const clearEnd=lineOne.getByRole('button',{name:'清除第 1 行结束时间',exact:true});
+  await clearEnd.click();
+  assert.equal(await clearEnd.count(),0);
+  assert.equal(await keyboardEnd.inputValue(),'');
+  assert.equal(await firstStart.inputValue(),'00:01.000');
   assert.equal(await page.locator('.karaoke-edit-line.has-timing-error').count(),0,'A blank pending end is not a conflict');
   await keyboardEnd.blur();
   await rowThreeEnd.fill('');await rowThreeEnd.blur();
@@ -487,6 +519,17 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   assert.equal(await keyboardEnd.inputValue(),'','Reentering editing retains the unset end');
   assert.equal(await page.locator('.karaoke-edit-line.has-timing-error').count(),0);
+  const clearStart=lineTwo.getByRole('button',{name:'清除第 2 行开始时间',exact:true});
+  const endBeforeClear=await rowTwoEnd.inputValue();
+  await keyboardStart.fill('00:01.234');
+  await clearStart.click();
+  assert.equal(await keyboardStart.inputValue(),'');
+  assert.equal(await rowTwoEnd.inputValue(),endBeforeClear,'Clearing a pending start must not shift the end on blur');
+  assert.equal(await clearStart.count(),0);
+  assert.ok(await lineTwo.getByRole('button',{name:'试听第 2 行',exact:true}).isDisabled());
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'已保存',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.saved.lines[1].start_ms),null);
   await page.goto(origin+'/?state=replay');
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('audio')?.readyState>=3);
@@ -889,7 +932,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.equal(await page.evaluate(()=>window.previewUrl),'/v1/music/jobs/song/songs/1/playback-versions/mp3');
   await version.getByRole('button',{name:'设为默认'}).click();
   await version.getByText('默认',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'刷新目录'}).click();
+  await page.getByRole('region',{name:'播放版本',exact:true}).getByRole('button',{name:'刷新目录'}).click();
   await page.getByText('Renamed.mp3',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'试听 Renamed.mp3'}).count(),0);
   await page.goto(origin+'/?alignment=edit-original-line');
@@ -915,6 +958,30 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   });
   await page.locator('.karaoke-toolbar .mono').filter({hasText:'00:14.000'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'编辑第 1 行歌词'}).count(),1);
+  await page.goto(origin+'/?state=missing-first-word&alignment=missing-first-word');
+  await page.waitForFunction(()=>document.querySelector('audio')?.readyState>=3);
+  await seek(1.1);
+  const displayWords=page.locator('.karaoke-current .karaoke-word');
+  await page.waitForFunction(()=>document.querySelector('.karaoke-word')?.style.backgroundImage.includes('50%'));
+  assert.deepEqual(await displayWords.allTextContents(),['う','し','ろ']);
+  const stageTags=page.locator('.karaoke-player-preview .karaoke-stage-tags');
+  assert.deepEqual(await stageTags.locator(':scope > *').allTextContents(),['#1','男','唱']);
+  await seek(1.3);
+  await page.waitForFunction(()=>document.querySelector('.karaoke-word')?.style.backgroundImage.includes('100%'));
+  assert.ok(await displayWords.nth(1).evaluate(el=>el.style.backgroundImage.includes('50%')));
+  await edit.click();
+  await lineOne.locator('summary').click();
+  assert.deepEqual(await wordTimes(lineOne),['00:01.000','00:01.200','00:01.200','00:01.400','00:01.400','00:01.800']);
+  await save.click();
+  await page.getByText('已保存',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.saved.lines[0].words.map(w=>[w.text,w.start_ms,w.end_ms])),
+   [['う',1000,1200],['し',1200,1400],['ろ',1400,1800]]);
+  assert.ok(await save.isDisabled());
+  await seek(3.1);
+  await stageTags.getByTitle('第 2 行').waitFor();
+  assert.deepEqual(await stageTags.locator(':scope > *').allTextContents(),['#2','唱']);
+  await seek(8.5);
+  await stageTags.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
   console.log('Karaoke editor passed: playhead highlight, control contrast, line preview/save; alignment opens without submission, requires Run, blocks duplicate submits, polls progress and separates read retry from task retry.');
  }finally{await browser.close();}

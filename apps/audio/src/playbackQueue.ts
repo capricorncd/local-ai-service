@@ -1,5 +1,5 @@
 export type PlaybackMode = 'sequence'|'single'|'list';
-export type PlaybackTrack = {url:string;name:string;songDefault?:boolean};
+export type PlaybackTrack = {url:string;name:string;songDefault?:boolean;songJobId?:string};
 
 export function defaultRecordingSource(jobId:string,index:number){
   return `/v1/music/jobs/${encodeURIComponent(jobId)}/songs/${index}/playback-versions/default`;

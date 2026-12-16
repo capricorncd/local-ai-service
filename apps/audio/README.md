@@ -144,6 +144,8 @@ For denoising, upload first and submit the returned `upload_id`, or use the dire
 
 ## Music workspace
 
+The playback mode button in the Music workspace cycles through Play in order (default), Repeat one and Repeat list. Playback follows the filtered and sorted song list captured when you start a song. Play in order stops after the last song. Repeat list returns to the first song. The app remembers your choice locally. Audio previews started on other pages play once.
+
 Click a song card to open its prompt, lyrics and saved generation parameters in the details pane. Prompts and lyrics can be copied separately. The seed defaults to `-1`. The field has a randomize button and a tooltip: only `-1` selects a fresh random seed per submission; `0` and other nonnegative seeds remain fixed. The resolved seed is saved in the job and result for parameter reuse. Cards show Stop while generating and Cancel while queued. A two-song batch shares one task, so these buttons explicitly say Stop batch or Cancel batch and apply to both songs. Cancelled cards display only their status, without a duplicate error message. Newest batches appear first, preserving the first/second order within each batch. Cover outputs are tagged Cover.
 
 New submissions check existing and queued song names across the full history, adding `_N` when needed. The red Delete song action asks for confirmation and moves only the selected audio and its score to the Recycle Bin. Other songs in the batch retain their files, indices and URLs. Job responses include `deleted_indices`; clients should omit these indices from song lists, scores and playback queues.
@@ -366,8 +368,6 @@ The Separation page offers Two speakers (MossFormer2 SS 16K), Vocals + accompani
 With `?wait=false`, single modes return the existing job object; `both` returns HTTP 202 with `{ "mode": "both", "jobs": [...] }`. Poll each job ID via `/v1/jobs/{id}`. With `wait=true` (default), `both` waits for both tasks and returns `status`, `jobs` and a combined `files` list (four tracks on success). An unsuccessful task returns HTTP 500 with completed results retained. A partial submission error includes `status: "partial"` and accepted `jobs`.
 
 `title` is optional and names music stems. `segment_seconds` and `max_duration` apply only to speaker separation; HDemucs uses its existing fixed chunking and 900-second limit. Music mode requires the music service; both requires both services. Models run sequentially through the shared queue.
-
-Playback mode cycles from Play in order (no repeat, default) → Repeat one → Repeat list via the button left of Configure. The song queue follows the visible workspace/search/filter order when playback is started. Repeat list wraps to the first track; sequential playback stops at the end. The mode is saved locally; restarting does not automatically start playback.
 
 ## Lyrics recognition and karaoke timing
 

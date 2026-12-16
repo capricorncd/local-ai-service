@@ -29,6 +29,12 @@
 
 省略 `instruct` 是普通克隆，提供它则同时控制表达。Breeze 要求准确的参考文字；应用参考音频限制为 3–30 秒。`language` 接受 Chinese/English/Auto，用于能力校验，上游根据输入文字判断语言。
 
+两个模型都支持从较长的原上传音轨中截取参考片段。例如 `"reference_range_ms": [65000, 73500]` 表示使用 1:05.000 至 1:13.500 的 8.5 秒。提供该字段时必须同时提供 `reference_upload_id`，起止时间为非负整数毫秒，选区须在原音轨范围内且时长为 3–30 秒。`reference_text` 对应所选片段的原文。省略范围时使用完整参考音频。
+
+桌面端可在「裁剪参考音频」中拖选波形、输入时间并试听。选区和试听片段仅保存在当前页面会话的内存中，刷新后恢复原上传。提交任务会记录原上传 ID 和所用范围，推理从原音轨读取选区，无需保存裁剪文件。
+
+生成的 WAV 保存在对应模型的输出目录下，路径为 `<输出目录>/<任务 ID>/speech.wav`。右侧结果卡片的文件夹按钮可打开资源管理器并选中 WAV。点击回收站按钮并确认后，桌面端会把该任务的整个输出目录移入系统回收站，并移除任务记录。其它任务和上传的参考音频保留。
+
 Qwen 克隆使用相同的 `reference_upload_id`、`reference_text`，文字可选；不能与 `speaker` 或 `instruct` 同传。Breeze 不接受 Qwen 的 speaker、temperature、max_new_tokens；Qwen 不接受 Breeze 的 cfg_scale。错误组合返回 422，不静默忽略参数。
 
 `GET /v1/tts/models` 返回模型能力、配置状态及 Breeze 下载进度。Breeze 未配置不影响 Qwen；Qwen 未就绪不阻止已配置的 Breeze。

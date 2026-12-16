@@ -41,7 +41,7 @@ def test_import_api_preserves_metadata_audio_translation_and_skips_existing(tmp_
     report = response.json()
     assert report['added'] == 1
     song = client.get('/v1/music/imports').json()[0]
-    assert song['song_metadata']['0'] == {'title': 'Test song', 'group': 'Album', 'notes': ''}
+    assert song['song_metadata']['0'] == {'title': 'Test song', 'group': 'Album', 'notes': '', 'track_number': 0, 'song_type': 'original'}
     assert song['request']['lyrics'] == '啊，喔，鹅'
     assert song['request']['style'] == 'Acoustic'
     assert song['created'] == datetime.fromisoformat(data['songs'][0]['created_at']).timestamp()

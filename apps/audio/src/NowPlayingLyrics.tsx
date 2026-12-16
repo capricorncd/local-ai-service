@@ -1,13 +1,16 @@
-import {useEffect,useRef,useState,type RefObject} from 'react';
+import {useContext,useEffect,useRef,useState,type RefObject} from 'react';
 import type {Karaoke} from './LyricsPanel';
 import {KaraokeStage} from './KaraokePlayer';
+import {MusicRevisionContext} from './MusicRevisionContext';
 import {recordingSource} from './playbackQueue';
 
 export function NowPlayingLyrics({source,audio,api}:{source:string;audio:RefObject<HTMLAudioElement|null>;api:(path:string)=>Promise<any>}) {
  const [data,setData]=useState<Karaoke|null>(null),[time,setTime]=useState(0);
+ useEffect(()=>{setData(null);setTime(0);},[source]);
+ const revision=useContext(MusicRevisionContext)?.lyrics;
  const apiRef=useRef(api);apiRef.current=api;
  useEffect(()=>{
-  let alive=true;setData(null);setTime(0);
+  let alive=true;
   const match=/^\/v1\/jobs\/([^/]+)\/files\/(\d+)$/.exec(recordingSource(source));
   const load=async()=>{if(!match)return;try{
    const job=await apiRef.current('/v1/jobs/'+match[1]);
@@ -16,7 +19,7 @@ export function NowPlayingLyrics({source,audio,api}:{source:string;audio:RefObje
   }catch{if(alive)setData(null);}};
   void load();window.addEventListener('karaoke-updated',load);
   return()=>{alive=false;window.removeEventListener('karaoke-updated',load);};
- },[source]);
+ },[source,revision]);
  useEffect(()=>{
   const el=audio.current;if(!el)return;let frame=0;
   const update=()=>setTime(el.currentTime*1000);

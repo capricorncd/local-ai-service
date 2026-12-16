@@ -1,22 +1,24 @@
-import {useEffect, useState} from 'react';
+import {useContext, useEffect, useState} from 'react';
 import {Copy, X} from 'lucide-react';
 import {t} from './i18n';
 import {recordingLyrics} from './songLyricsText';
 import {SongLyricsTabs, type TranslationRequest} from './SongLyricsTabs';
 import {SongNotes} from './SongNotes';
 import {SongCovers} from './SongCovers';
-import {SongPlaybackVersions} from './SongPlaybackVersions';
-import {SongLanguage} from './SongLanguage';
+import {SongLyricsVersions,SongPlaybackVersions} from './SongPlaybackVersions';
+import {SongLanguage,SongDetailSelectTag} from './SongLanguage';
 import {normalizeModelVersion, SongGenerationModel} from './GenerationModels';
 import type {SongJob} from './MusicSongs';
+import {MusicRevisionContext} from './MusicRevisionContext';
 import {SongTiming, songDuration} from './SongTiming';
 import {PlaybackMark} from './PlaybackMark';
 import {isCoverSong,type CoverSource} from './songOrigin';
 
-export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api,onPlaySource,translationRequest,onSaveNotes,disabled,notesRequest,language,onSaveLanguage}: {
+export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api,onPlaySource,translationRequest,onSaveNotes,disabled,notesRequest,language,onSaveLanguage,onSaveType}: {
     job: SongJob;
     disabled: boolean;
     language:string;
+    onSaveType:(value:'original'|'cover')=>Promise<void>;
     onSaveLanguage:(language:string|null)=>Promise<void>;
     notesRequest?: number;
     onSaveNotes: (notes:string)=>Promise<void>;
@@ -27,12 +29,13 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
     onClose: () => void;
     workspaceName: string;
     api:(path:string,options?:RequestInit)=>Promise<any>;
-    onPlaySource:(url:string,title:string)=>void;
+    onPlaySource:(url:string,title:string,songJobId?:string)=>void;
 }) {
     const [copyStatus,setCopyStatus]=useState('');
     const [copyError,setCopyError]=useState(false);
     const isStem=job.request.operation==='separate';
     const isCover=isCoverSong(job,index);
+    const recordings=useContext(MusicRevisionContext)?.recordings;
     const [coverSource,setCoverSource]=useState<CoverSource|null>(null);
     const [sourceLoading,setSourceLoading]=useState(false);
     const [sourceError,setSourceError]=useState('');
@@ -41,7 +44,7 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
         let cancelled=false;setSourceLoading(true);setSourceError('');
         api(`/v1/music/jobs/${job.id}/source`).then(source=>{if(!cancelled)setCoverSource(source);}).catch(error=>{if(!cancelled)setSourceError(String(error));}).finally(()=>{if(!cancelled)setSourceLoading(false);});
         return()=>{cancelled=true;};
-    },[job.id,isCover]);
+    },[job.id,isCover,recordings]);
     const request=isStem ? sourceJob?.request || {} : job.request;
     const sourceIndex=isStem ? Number(job.request.source_audio_index) || 0 : index;
     const file=job.result?.files[index];
@@ -88,9 +91,8 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
             {job.status==='succeeded'&&<div className="song-detail-tags">
                 <SongGenerationModel api={api} jobId={job.id} index={index} rawModel={(isStem?sourceJob:job)?.result?.model} importSource={request.import_source} disabled={disabled}/>
                 <SongLanguage value={language} save={onSaveLanguage} disabled={disabled}/>
+                {!isStem&&<SongDetailSelectTag value={isCover?'cover':'original'} title={t('设置歌曲类型')} options={[['original','原曲'],['cover','Cover']]} save={onSaveType} disabled={disabled}/>}
             </div>}
-            {file&&<SongPlaybackVersions jobId={job.id} index={index} api={api} play={onPlaySource}/>}
-            <SongCovers key={`${job.id}-${index}`} jobId={job.id} index={index} api={api} disabled={disabled}/>
             {!!request.import_source&&!file&&<p className="muted">{t('仅歌曲信息')}</p>}
             {isStem && <p className="muted">{t('来源：{0}',String(job.request.source_title || ''))}</p>}
             {isCover&&<section className="song-details-section" aria-label={t('Cover 来源歌曲')}><h3>{t('Cover 来源歌曲')}</h3>
@@ -100,14 +102,17 @@ export function SongDetails({job,index,title,workspaceName,sourceJob,onClose,api
                     {typeof coverSource.created==='number'&&<SongTiming created={coverSource.created} duration={coverSource.duration} fileTime={coverSource.time_kind==='file_modified'}/>}
                     {coverSource.model&&<p className="song-details-model">{normalizeModelVersion(coverSource.model)}</p>}
                     {coverSource.kind==='upload'&&!coverSource.original_name_saved&&<p className="muted">{t('原始文件名未保存')}</p>}
-                    {coverSource.url?<button type="button" className="button light" onClick={()=>onPlaySource(coverSource.url!,coverSource.title||t('上传的参考音频'))}><PlaybackMark source={coverSource.url} label={t('播放来源歌曲')}/></button>:coverSource.available===false&&<p className="muted">{t('来源歌曲已移除或音频不可用')}</p>}
+                    {coverSource.url?<button type="button" className="button light" onClick={()=>onPlaySource(coverSource.url!,coverSource.title||t('上传的参考音频'),coverSource.job_id)}><PlaybackMark source={coverSource.url} label={t('播放来源歌曲')}/></button>:coverSource.available===false&&<p className="muted">{t('来源歌曲已移除或音频不可用')}</p>}
                     {(coverSource.style||coverSource.lyrics)&&<details><summary>{t('来源提示词与歌词')}</summary>{coverSource.style&&<p className="song-details-text">{coverSource.style}</p>}{coverSource.lyrics&&<p className="song-details-text song-details-lyrics">{coverSource.lyrics}</p>}</details>}
                 </>:<p className="muted">{t('未保存来源歌曲信息')}</p>}
             </section>}
             {copyStatus && <p className={copyError ? 'song-error' : 'muted'} role={copyError ? 'alert' : 'status'}>{copyStatus}</p>}
             <section className="song-details-section"><div className="song-details-section-heading"><h3>{t('提示词')}</h3><button type="button" className="icon-button" disabled={!style} title={t('复制提示词')} aria-label={t('复制提示词')} onClick={()=>copy(style)}><Copy size={16}/></button></div><p className={'song-details-text'+(!style?' muted':'')}>{style || t('未保存提示词')}</p></section>
-            {typeof request.description_prompt==='string'&&request.description_prompt&&<section className="song-details-section"><div className="song-details-section-heading"><h3>{t('生成描述')}</h3><button type="button" className="icon-button" title={t('复制')} onClick={()=>copy(String(request.description_prompt))}><Copy size={16}/></button></div><p className="song-details-text">{request.description_prompt}</p></section>}
             <SongLyricsTabs jobId={job.id} index={index} lyrics={lyrics} api={api} onCopy={copy} translationRequest={translationRequest}/>
+            {file&&<SongPlaybackVersions jobId={job.id} index={index} api={api} play={(url,title)=>onPlaySource(url,title,job.id)}/>}
+            {file&&<SongLyricsVersions jobId={job.id} index={index} api={api} disabled={disabled} copy={copy}/>}
+            <SongCovers key={`${job.id}-${index}`} jobId={job.id} index={index} api={api} disabled={disabled}/>
+            {typeof request.description_prompt==='string'&&request.description_prompt&&<section className="song-details-section"><div className="song-details-section-heading"><h3>{t('生成描述')}</h3><button type="button" className="icon-button" title={t('复制')} onClick={()=>copy(String(request.description_prompt))}><Copy size={16}/></button></div><p className="song-details-text">{request.description_prompt}</p></section>}
             <section className="song-details-section"><h3>{t('生成参数')}</h3><dl className="song-details-parameters">{parameters.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value===undefined || value===null || value==='' ? t('未保存') : String(value)}</dd></div>)}</dl></section>
             <SongNotes notes={job.song_metadata?.[String(index)]?.notes||''} disabled={disabled} save={onSaveNotes} copy={copy} editRequest={notesRequest}/>
         </div>

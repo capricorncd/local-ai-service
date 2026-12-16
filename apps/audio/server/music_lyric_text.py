@@ -153,11 +153,12 @@ def register_lyric_text(app, manager, secured):
                     (job_id,song_index,before_lyrics,after_lyrics,before_sha256,after_sha256,created)
                     VALUES (?,?,?,?,?,?,?)''',
                     (job_id, index, old, edit.lyrics, digest(old), digest(edit.lyrics), now)).lastrowid
+                updated = False
                 if edit.recording_only:
                     aligned = latest_alignment(db, job_id, index)
                     if aligned and aligned['status'] in ('queued','running'):
                         raise HTTPException(409, '歌词正在对齐，请在完成后保存')
-                    updated = False
+                    previous = {index: old}
                     write_recording_text(db, job_id, index, request, edit.lyrics, len(files))
                     if aligned and aligned['status'] == 'succeeded' and clean_lyrics(old) != clean_lyrics(edit.lyrics):
                         result = json.loads(aligned['result'] or '{}')
@@ -166,11 +167,16 @@ def register_lyric_text(app, manager, secured):
                             if karaoke['lines'] != result['karaoke']['lines']:
                                 commit_alignment(db, aligned['id'], result, karaoke)
                                 updated = True
-                    return {'changed': True, 'revision_id': revision, 'sha256': digest(edit.lyrics),
-                            'lyrics': edit.lyrics, 'timing_unchanged': not updated}
-                request['lyrics'] = edit.lyrics
-                request.pop('lyrics_by_index', None)
-                db.execute('UPDATE jobs SET request=?,updated=? WHERE id=?',
-                           (json.dumps(request, ensure_ascii=False), now, job_id))
-                return {'changed': True, 'revision_id': revision, 'sha256': digest(edit.lyrics),
-                        'lyrics': edit.lyrics, 'timing_unchanged': True}
+                else:
+                    previous = {i: recording_lyrics(request, i) for i in range(len(files))}
+                    request['lyrics'] = edit.lyrics
+                    request.pop('lyrics_by_index', None)
+                    db.execute('UPDATE jobs SET request=?,updated=? WHERE id=?',
+                               (json.dumps(request, ensure_ascii=False), now, job_id))
+            if updated:
+                from .lyrics_versions import sync_song_versions
+                sync_song_versions(manager, job_id, index, previous={aligned['id']: result['karaoke']})
+            from .song_lyrics_files import sync_song_text
+            sync_song_text(manager, job_id, index=index if edit.recording_only else None, previous=previous)
+            return {'changed': True, 'revision_id': revision, 'sha256': digest(edit.lyrics),
+                    'lyrics': edit.lyrics, 'timing_unchanged': not updated}

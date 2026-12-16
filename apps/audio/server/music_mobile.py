@@ -98,12 +98,18 @@ def register_music_mobile(app, manager, secured):
     mobile_secured = [Depends(mobile_auth)]
 
     @app.get('/mobile/api/library', dependencies=mobile_secured)
-    def library():
+    def library(since: int | None = None):
         # Bulk reads include older generated jobs and imports without the desktop's
         # 200-job limit. Never send local paths, prompts or service configuration.
         from .music_workspace_dates import sync_workspace_updates
+        from .music_revisions import music_revisions
         with connect(manager.db_path) as db:
+            revision = music_revisions(db)
+            if since == revision['catalog']:
+                return {'music_revision': revision}
             workspace_updates = sync_workspace_updates(db)
+            # The full response and its revision must describe the same SQLite snapshot.
+            revision = music_revisions(db)
             rows = db.execute("""SELECT id,created,request,result FROM jobs WHERE service='music'
                 AND status='succeeded' AND id NOT IN (SELECT job_id FROM music_trash)
                 ORDER BY created DESC,id""").fetchall()
@@ -135,7 +141,7 @@ def register_music_mobile(app, manager, secured):
                               'duration': file.get('duration') or request.get('source_duration') or 0,
                               'playable': bool(file.get('path')),
                               'rating': annotation.get('rating', 0), 'favorite': bool(annotation.get('favorite', False)),
-                              'cover_id': covers.get(key),
+                              'cover_id': covers.get(key), 'track_number': meta.get('track_number', 0),
                               'language': languages.get(key, 'und'), 'created': row['created'],
                               'in_album': bool(member), 'position': member['position'] if member else None})
         known = {a['name'] for a in albums}
@@ -147,7 +153,7 @@ def register_music_mobile(app, manager, secured):
             album['has_album'] = bool(album['album_count'] or album['title'] or album['description'] or album['genre'] or album['has_cover'] or annotation.get('rating') or annotation.get('favorite'))
             album['title'] = album['title'] or album['name'] or '未分组'
             album['count'] = sum(s['workspace'] == album['name'] for s in songs)
-        return {'workspaces': [{**album,'updated':workspace_updates.get(album['name']),**collection_marks.get(('workspace',album['name']),{'rating':0,'favorite':False})} for album in albums],
+        return {'music_revision': revision, 'workspaces': [{**album,'updated':workspace_updates.get(album['name']),**collection_marks.get(('workspace',album['name']),{'rating':0,'favorite':False})} for album in albums],
                 'albums': [{**{k:v for k,v in album.items() if k != 'updated'},'count':album['album_count'],**collection_marks.get(('album',album['name']),{'rating':0,'favorite':False})} for album in albums if album['has_album']], 'songs': songs}
 
     @app.get('/v1/music/albums', dependencies=secured)

@@ -224,6 +224,12 @@ def corrected_timeline(original, edits):
         start, end = edit.get('start_ms'), edit.get('end_ms')
         if (type(start) is int and start >= duration) or (type(end) is int and end > duration):
             raise ValueError(f'第 {index+1} 行时间超出当前音频时长')
+        if 'start_ms' in edit and start is None and 'end_ms' in edit:
+            if end is not None and (type(end) is not int or not 0 < end <= duration or (timed and timed[-1]['end_ms'] > end)):
+                raise ValueError('歌词行结束时间无效、超出音频时长或早于字词结束时间')
+            # Explicitly cleared bounds stay unset even when words still have timing.
+            line.update(start_ms=None, end_ms=end, needs_review=True)
+            continue
         if 'end_ms' in edit and end is None and start is not None:
             if type(start) is not int or not 0 <= start < duration or (timed and start > timed[0]['start_ms']):
                 raise ValueError('歌词行开始时间无效、超出音频时长或晚于字词开始时间')
@@ -241,9 +247,9 @@ def corrected_timeline(original, edits):
         if line['start_ms'] is not None:
             if line['start_ms'] < previous:
                 raise ValueError(f'第 {index+1} 行开始时间早于第 {previous_index+1} 行结束时间；请调整标红行或使用自动纠正时间')
-            if line['end_ms'] is not None:
-                previous = line['end_ms']
-                previous_index = index
+        if line['end_ms'] is not None:
+            previous = line['end_ms']
+            previous_index = index
     data['review_count'] = sum(w['needs_review'] for l in data['lines'] for w in l['words'])
     data['manually_edited'] = True
     return data
@@ -362,6 +368,14 @@ def realign_line(cfg, request, output):
     return {**result, 'files': [{'path': str(artifact), 'kind': 'alignment', 'format': 'json'}]}
 
 
+def restore_line_annotations(lines, annotations):
+    for line, saved in zip(lines, annotations):
+        if ''.join(line['text'].split()) == ''.join(saved['text'].split()):
+            for key in ('vocal_parts', 'vocal_delivery', 'vocal_note'):
+                if key in saved:
+                    line[key] = saved[key]
+
+
 def generate(cfg, request, output):
     issues = check_models(cfg)
     if issues:
@@ -415,6 +429,7 @@ def generate(cfg, request, output):
                 segments.append(result or {'words': [{'word': line, 'start': None, 'end': None}]})
             raw = {'segments': segments, 'language': language}
         data = timeline(raw.get('segments', []), raw.get('language') or language or 'und', duration, bool(text))
+        restore_line_annotations(data['lines'], request.get('line_annotations', []))
         data['input_lyrics'] = text or None
         if text and not data['lines']:
             raise RuntimeError('未返回任何歌词时间，请检查歌词是否与音频匹配')

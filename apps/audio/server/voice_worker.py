@@ -14,6 +14,21 @@ def decode_audio(cfg, source, target, rate, maximum, minimum=.5):
         raise ValueError(f'音频时长需在 {minimum}–{maximum} 秒之间，当前 {duration:.2f} 秒')
     return str(target)
 
+def decode_tts_selection(cfg, request):
+    """Read exactly the requested interval as mono PCM, without a working file."""
+    start, end = request['reference_range_ms']
+    rate = 24000
+    first, last = start * 24, end * 24
+    result = subprocess.run([
+        cfg['ffmpeg'], '-nostdin', '-v', 'error', '-i', request['reference_path'], '-map', '0:a:0', '-vn',
+        '-af', f'aresample={rate},atrim=start_sample={first}:end_sample={last}',
+        '-ar', str(rate), '-ac', '1', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
+    ], stdout=subprocess.PIPE, check=True, timeout=300,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    if len(result.stdout) != (last - first) * 2:
+        raise ValueError('所选片段超出参考音轨范围，请重新选择起止时间')
+    return result.stdout, rate
+
 def write_result(audio, rate, target):
     import numpy as np
     import soundfile as sf
@@ -32,7 +47,11 @@ def generate_tts(cfg, request, output):
     if cfg['device'] == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError('文字转语音环境不支持 CUDA')
     reference = request.get('reference_path')
-    if reference:
+    if request.get('reference_range_ms'):
+        import numpy as np
+        samples, rate = decode_tts_selection(cfg, request)
+        reference = (np.frombuffer(samples, dtype='<i2').astype(np.float32) / 32768, rate)
+    elif reference:
         reference = decode_audio(cfg, reference, output / 'reference.wav', 24000, 30, 3)
     torch.manual_seed(request['seed'])
     model = Qwen3TTSModel.from_pretrained(cfg['clone_model_dir'] if reference else cfg['model_dir'],

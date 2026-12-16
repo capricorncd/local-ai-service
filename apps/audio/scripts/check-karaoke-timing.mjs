@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 const source=fs.readFileSync(new URL('../src/karaokeTiming.ts',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const {shiftLineStart,retimeLine,anchorWordBounds,lineTimingIssues,correctLineOverlaps,playbackWords,stageLineIndex,lastLineAtPlayhead}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {setLineStart,shiftLine,retimeLine,anchorWordBounds,lineTimingIssues,correctLineOverlaps,fillMissingWordTimes,playbackWords,stageLineIndex,lastLineAtPlayhead}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const line={text:'お茶も入',start_ms:23629,end_ms:25190,words:[
  {text:'お',start_ms:23629,end_ms:24145,needs_review:false},
  {text:'茶',start_ms:24159,end_ms:24632,needs_review:true},
@@ -13,15 +13,30 @@ const line={text:'お茶も入',start_ms:23629,end_ms:25190,words:[
 ]};
 const original=structuredClone(line);
 for(const delta of [-1000,-200,-100,0,100,200,500,3000]){
- const shifted=shiftLineStart(line,line.start_ms+delta);
+ const shifted=shiftLine(line,delta);
  assert.equal(shifted.start_ms,line.start_ms+delta);
  assert.equal(shifted.end_ms,line.end_ms+delta);
  assert.deepEqual(shifted.words,line.words.map(word=>({...word,start_ms:word.start_ms+delta,end_ms:word.end_ms+delta})));
- assert.deepEqual(shiftLineStart(shifted,line.start_ms),line,'Moving back restores exact word timings, gaps and flags');
+ assert.deepEqual(shiftLine(shifted,-delta),line,'Moving back restores exact word timings, gaps and flags');
 }
 assert.deepEqual(line,original,'The saved source is not mutated');
 const partial={...line,words:[line.words[0],{text:'?',start_ms:null,end_ms:24632,needs_review:true},{text:'unknown',start_ms:null,end_ms:null}]};
-assert.deepEqual(shiftLineStart(partial,23729).words,[{...line.words[0],start_ms:23729,end_ms:24245},{text:'?',start_ms:null,end_ms:24732,needs_review:true},{text:'unknown',start_ms:null,end_ms:null}]);
+assert.deepEqual(setLineStart(partial,23729).words,[{...line.words[0],start_ms:23729,end_ms:24245},{text:'?',start_ms:null,end_ms:24732,needs_review:true},{text:'unknown',start_ms:null,end_ms:null}]);
+for(const delta of [-500,100]){
+ const moved=setLineStart(line,line.start_ms+delta);
+ assert.equal(moved.end_ms,line.end_ms);
+ assert.deepEqual(moved.words.map(w=>[w.start_ms,w.end_ms]),line.words.map((w,i)=>[w.start_ms+delta,i===line.words.length-1?line.end_ms:w.end_ms+delta]));
+}
+const openLine={...line,end_ms:null};
+assert.deepEqual(setLineStart(openLine,line.start_ms+100),shiftLine(openLine,100));
+assert.deepEqual(setLineStart({...line,start_ms:null},line.start_ms),line);
+const compressed=setLineStart(line,line.end_ms-4);
+assert.deepEqual(compressed.words.map(w=>w.end_ms-w.start_ms),[1,1,1,1]);
+assert.equal(compressed.words.at(-1).end_ms,line.end_ms);
+const gap={...line,words:line.words.map((w,i)=>i===1?{...w,start_ms:null,end_ms:null}:w)};
+const fitted=setLineStart(gap,line.end_ms-100);
+assert.deepEqual(fitted.words[1],gap.words[1]);
+assert.equal(lineTimingIssues({duration_ms:30000,lines:[fitted]}).size,0);
 const resized=retimeLine(line,line.start_ms,line.start_ms+(line.end_ms-line.start_ms)*2);
 assert.equal(resized.words[0].end_ms,line.start_ms+(line.words[0].end_ms-line.start_ms)*2,'End changes retain proportional retiming');
 console.log('Karaoke timing passed: exact shifts in either direction, preserved word durations/gaps/unknown times/review flags, immutable source and end-only scaling.');
@@ -34,6 +49,41 @@ const uniform=playbackWords(cleared);
 assert.equal(uniform.length,4);assert.equal(uniform[0].start_ms,line.start_ms);assert.equal(uniform.at(-1).end_ms,line.end_ms);
 assert.ok(uniform.every(w=>Math.abs(w.end_ms-w.start_ms-(line.end_ms-line.start_ms)/4)<.001));
 assert.ok(cleared.words.every(w=>w.start_ms===null&&w.end_ms===null),'Uniform playback does not write estimated alignment into the data');
+const token=(text,start_ms,end_ms)=>({text,start_ms,end_ms,needs_review:start_ms===null});
+const missingLead={start_ms:114655,end_ms:115315,words:[
+ token('う',null,null),token('し',114655,115055),token('ろ',115055,115315)
+]};
+const ranges=row=>playbackWords(row).map(w=>[w.text,w.start_ms,w.end_ms]);
+assert.deepEqual(ranges(missingLead),[['う',114655,114855],['し',114855,115055],['ろ',115055,115315]]);
+assert.equal(missingLead.words[0].start_ms,null);
+assert.equal(missingLead.words[1].start_ms,114655);
+const gaps={start_ms:0,end_ms:800,words:[
+ token('a',null,null),token('b',100,200),token('cd',200,200),token('e',400,600),token('f',null,null)
+]};
+assert.deepEqual(ranges(gaps),[['a',0,100],['b',100,200],['cd',200,400],['e',400,600],['f',600,800]]);
+const savedRanges=row=>fillMissingWordTimes(row).words.map(w=>[w.text,w.start_ms,w.end_ms]);
+const missingRun={start_ms:1000,end_ms:2600,words:[
+ token('a',0,0),token('BC',null,null),token('d',0,0),token('e',2000,2400),token('f',2400,2600)
+]};
+assert.deepEqual(savedRanges(missingRun),[['a',1000,1333],['BC',1333,1667],['d',1667,2000],['e',2000,2400],['f',2400,2600]]);
+const repaired=fillMissingWordTimes(missingRun);
+assert.equal(repaired.words[3],missingRun.words[3]);
+assert.equal(repaired.words[0].needs_review,true);
+assert.equal(fillMissingWordTimes(repaired),repaired);
+assert.equal(fillMissingWordTimes(cleared),cleared);
+assert.deepEqual(savedRanges({start_ms:0,end_ms:900,words:[token('A',0,0),token('bb',0,0)]}),[['A',0,450],['bb',450,900]]);
+const partialBounds={start_ms:0,end_ms:1000,words:[token('a',0,100),token('b',0,400),token('c',500,null),token('d',800,1000)]};
+assert.deepEqual(savedRanges(partialBounds),[['a',0,100],['b',100,400],['c',500,800],['d',800,1000]]);
+const openEnd={start_ms:100,end_ms:null,words:[token('a',100,300),token('b',null,null)]};
+assert.deepEqual(savedRanges(openEnd),[['a',100,300],['b',null,null]]);
+assert.deepEqual(retimeLine(openEnd,100,1000).words.map(w=>w.end_ms),[300,1000]);
+assert.deepEqual(setLineStart({...missingRun,start_ms:null},1000).words,repaired.words);
+const bothSides={start_ms:0,end_ms:600,words:[token('a',null,null),token('b',0,600),token('c',null,null)]};
+assert.deepEqual(ranges(bothSides),[['a',0,200],['b',200,400],['c',400,600]]);
+const adjacent={start_ms:0,end_ms:600,words:[token('a',0,200),token('b',null,null),token('c',200,600)]};
+assert.deepEqual(ranges(adjacent),[['a',0,200],['b',200,400],['c',400,600]]);
+assert.equal(playbackWords({...missingLead,start_ms:null}),missingLead.words);
+assert.equal(playbackWords(line),line.words);
 const sequence={duration_ms:10000,lines:[{text:'a',start_ms:1000,end_ms:4000,words:[{text:'a',start_ms:1000,end_ms:4000}]},{text:'b',start_ms:3500,end_ms:5000,words:[{text:'b',start_ms:3500,end_ms:5000}]},{text:'c',start_ms:4800,end_ms:6000,words:[{text:'c',start_ms:4800,end_ms:6000}]}]};
 assert.equal(lineTimingIssues(sequence).size,3);
 const fixed=correctLineOverlaps(sequence);

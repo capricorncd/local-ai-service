@@ -27,7 +27,7 @@ def test_generation_assigns_every_song_and_preserves_edits(tmp_path, monkeypatch
     manager.update(job['id'], 'succeeded', {'files': [{'title': 'Old'}, {'title': 'Old 2'}]})
     restored = Manager(tmp_path)
     song = restored.job(job['id'])
-    assert song['song_metadata']['0'] == {'title': 'Renamed', 'group': 'New group', 'notes': ''}
+    assert song['song_metadata']['0'] == {'title': 'Renamed', 'group': 'New group', 'notes': '', 'track_number': 0, 'song_type': 'original'}
     assert song['song_metadata']['1']['group'] == 'BGM'
     assert set(restored.music_workspaces()) == {'BGM', 'New group'}
     plain = asyncio.run(manager.submit('music', MusicRequest(count=1).model_dump()))
@@ -51,7 +51,7 @@ def test_rename_workspace_updates_song_membership_and_persists(tmp_path):
         db.execute('INSERT INTO music_metadata (job_id,song_index,title,group_name) VALUES (?,?,?,?)', ('a', 1, 'Second', 'Taken'))
     assert manager.rename_music_workspace('Old', '  New  ') == {'name': 'New'}
     job = Manager(tmp_path).job('a')
-    assert job['song_metadata']['0'] == {'title': 'First', 'group': 'New', 'notes': ''}
+    assert job['song_metadata']['0'] == {'title': 'First', 'group': 'New', 'notes': '', 'track_number': 0, 'song_type': 'original'}
     assert job['song_metadata']['1']['group'] == 'Taken'
     assert job['request']['workspace'] == job['request']['source_group'] == 'New'
     assert Manager(tmp_path).music_workspaces() == ['New', 'Taken']
@@ -174,7 +174,7 @@ def test_album_membership_order_slot_and_single_lead_persist(tmp_path):
                    ('song-job', 'music', 'succeeded', 1, 1,
                     '{"workspace":"Album","count":2}', '{"files":[{"title":"First"},{"title":"Second"}]}'))
     first = manager.set_music_album_song('Album', 'song-job', 0, included=True)
-    assert first == [{'job_id':'song-job', 'song_index':0, 'title':'First', 'position':0, 'is_lead':False}]
+    assert first == [{'job_id':'song-job', 'song_index':0, 'title':'First', 'position':0, 'track_number':0, 'is_lead':False}]
     assert manager.set_music_album_song('Album', 'song-job', 0, included=True) == first
     joined = manager.set_music_album_song('Album', 'song-job', 1, included=True)
     assert [item['position'] for item in joined] == [0, 1]

@@ -23,7 +23,7 @@ const origin='http://127.0.0.1:1420';
    else if(url.pathname.endsWith('/covers'))body={covers:[]};
    else if(url.pathname.endsWith('/lyric-translations'))body={translations:[]};
    else if(url.pathname.endsWith('/generation-model'))body={models:[],original_id:null,model_id:null};
-   else if(url.pathname.endsWith('/playback-versions'))body={versions:[],default:null};
+   else if(url.pathname.endsWith('/playback-versions')||url.pathname.endsWith('/lyrics-versions'))body={versions:[],default:null};
    else if(url.pathname==='/v1/music/lora-options')body={files:[],directory_exists:true};
    else if(url.pathname.endsWith('/songs/0/story')){
     if(request.method()==='POST'){const payload=request.postDataJSON();sent.push(payload);const old=plans[0];plans=[{project_id:pid,project_name:'MV Test',episode_id:'c'.repeat(32),title:payload.title,revision:(old?.revision||0)+1,import_version:(old?.import_version||0)+1}];body={created:!old,overwritten:!!old,plan:plans[0]};}

@@ -8,15 +8,25 @@ const {chromium} = require('C:/Users/capri/.cache/codex-runtimes/codex-primary-r
 const dist = path.resolve(__dirname, '../dist');
 const origin = 'http://127.0.0.1:19876';
 async function assertSharedSelects(page){
-  const controls=await page.locator('select').evaluateAll(items=>items.map(el=>({shared:el.classList.contains('ui-select'),arrow:getComputedStyle(el).backgroundImage,position:getComputedStyle(el).backgroundPosition,padding:parseFloat(getComputedStyle(el).paddingInlineEnd)})));
+  const controls=await page.locator('select').evaluateAll(items=>items.map(el=>({shared:el.classList.contains('ui-select'),arrow:getComputedStyle(el).backgroundImage,position:getComputedStyle(el).backgroundPosition,inset:getComputedStyle(el).getPropertyValue('--ui-dropdown-arrow-inset').trim()||'6px',padding:parseFloat(getComputedStyle(el).paddingInlineEnd)})));
   assert.ok(controls.length>0);
-  for(const control of controls){assert.ok(control.shared,'Native dropdowns use the shared Select');assert.notEqual(control.arrow,'none');assert.match(control.position,/8px/);assert.ok(control.padding>=32,'Text clears the arrow');}
+  for(const control of controls){assert.ok(control.shared,'Native dropdowns use the shared Select');assert.notEqual(control.arrow,'none');assert.ok(control.position.includes(control.inset),control.position);assert.ok(control.padding>=32,'Text clears the arrow');}
 }
 async function assertSongSearchLayout(page){
+  const trigger=page.locator('.song-filter-dropdown summary');
+  await trigger.click();
   const bounds=await page.locator('.song-filter-toolbar').evaluate(toolbar=>{
     const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
-    return {toolbar:rect(toolbar),search:rect(toolbar.querySelector('.song-search')),filter:rect(toolbar.querySelector('.song-filter-dropdown')),order:rect(toolbar.querySelector('.song-date-order'))};
+    return {toolbar:rect(toolbar),search:rect(toolbar.querySelector('.song-search')),filter:rect(toolbar.querySelector('summary')),order:rect(toolbar.querySelector('.song-date-order')),
+      popup:rect(toolbar.querySelector('.song-filter-popover')),panel:rect(toolbar.closest('.music-song-panel')),maxHeight:getComputedStyle(toolbar.querySelector('.song-filter-popover')).maxHeight};
   });
+  const {toolbar,filter,popup,panel}=bounds;
+  const alignment=toolbar.width<=520?popup.x-filter.x:popup.right-filter.right;
+  assert.ok(Math.abs(alignment)<1,'Popup aligns with its trigger in both toolbar layouts');
+  const gap=popup.y>=filter.bottom?popup.y-filter.bottom:filter.y-popup.bottom;
+  assert.ok(Math.abs(gap-7)<1,'Popup sits directly beside its trigger');
+  assert.ok(popup.x>=toolbar.x-1&&popup.right<=toolbar.right+1&&popup.y>=panel.y&&popup.bottom<=panel.bottom+1,'Popup fits inside the song panel: '+JSON.stringify(bounds));
+  await trigger.press('Escape');
   assert.ok(bounds.search.width>=180,'Search remains usable rather than collapsing to its icon');
   assert.ok(Math.abs(bounds.filter.y-bounds.order.y)<1,'Filter and sorting controls share a row');
   if(bounds.toolbar.width<=520){
@@ -28,8 +38,8 @@ async function assertSongSearchLayout(page){
   assert.ok(bounds.order.right<=bounds.toolbar.right+1,'Controls stay within the workspace');
 }
 const songs = [
-  {job_id:'one',index:0,title:'晚风路过',workspace:'One More Replay',duration:125,playable:true,rating:0,favorite:false,in_album:true,position:0,language:'zh',created:20,cover_id:'song-art'},
-  {job_id:'two',index:0,title:'Cute Little Problem',workspace:'One More Replay',duration:153,playable:true,rating:4,favorite:true,in_album:false,position:null,language:'en',created:10},
+  {job_id:'one',index:0,title:'晚风路过',workspace:'One More Replay',duration:125,playable:true,rating:0,favorite:false,in_album:true,position:0,track_number:12,language:'zh',created:20,cover_id:'song-art'},
+  {job_id:'two',index:0,title:'Cute Little Problem',workspace:'One More Replay',duration:153,playable:true,rating:4,favorite:true,in_album:false,position:null,track_number:2,language:'en',created:10},
   {job_id:'missing',index:0,title:'暂缺音频',workspace:'One More Replay',duration:0,playable:false,rating:0,favorite:false,in_album:false,position:null},
 ];
 const workspaces = [
@@ -56,13 +66,19 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     const errors=[];
     const played=[];
     let playbackCount=0;
+    const musicRevision={catalog:1,lyrics:0,covers:0,models:0,recordings:0};
+    let fullReads=0;
     page.on('pageerror',e=>errors.push(e.message));
     await context.route(origin+'/**',async route=>{
       const request=route.request();
       const url=new URL(request.url());
       if(url.pathname.startsWith('/mobile/api/')){
         assert.equal(request.headers().authorization,'Bearer fixture-access');
-        if(url.pathname==='/mobile/api/library')return route.fulfill({json:{workspaces,albums,songs}});
+        if(url.pathname==='/mobile/api/library'){
+          if(url.searchParams.get('since')===String(musicRevision.catalog))return route.fulfill({json:{music_revision:musicRevision}});
+          fullReads++;
+          return route.fulfill({json:{workspaces,albums,songs,music_revision:musicRevision}});
+        }
         const song=songs.find(s=>url.pathname.includes('/songs/'+s.job_id+'/'));
         assert.ok(song);
         if(url.pathname.endsWith('/cover'))return route.fulfill({contentType:'image/png',body:png});
@@ -101,6 +117,26 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     await page.getByRole('combobox',{name:'歌曲排序'}).selectOption('rating-high');
     await page.getByRole('button',{name:'进入工作区 One More Replay',exact:true}).click();
     await page.locator('.mobile-song').nth(2).waitFor();
+    const trackSort=page.getByRole('combobox',{name:'歌曲排序'});
+    if(process.argv.includes('--external-updates')){
+      await trackSort.selectOption('track-desc');
+      await page.waitForResponse(r=>r.url().includes('/mobile/api/library?since=1'));
+      assert.equal(fullReads,1);
+      Object.assign(songs[1],{title:'External mobile rename',track_number:77});
+      musicRevision.catalog++;
+      await page.locator('.mobile-song h2').first().filter({hasText:'External mobile rename'}).waitFor({timeout:10000});
+      assert.equal(await page.locator('.mobile-song [title="歌曲序号"]').first().innerText(),'077');
+      assert.equal(fullReads,2);
+      await page.waitForResponse(r=>r.url().includes('/mobile/api/library?since=2'));
+      assert.equal(fullReads,2);
+      assert.deepEqual(errors,[]);
+      console.log('Mobile automatically updated and re-sorted external edits, with no full catalog reads while unchanged.');
+      return;
+    }
+    await trackSort.selectOption('track-asc');
+    assert.deepEqual(await page.locator('.mobile-song [title="歌曲序号"]').allTextContents(),['000','002','012']);
+    await trackSort.selectOption('track-desc');
+    assert.deepEqual(await page.locator('.mobile-song h2').allTextContents(),['晚风路过','Cute Little Problem','暂缺音频']);
     await page.getByRole('combobox',{name:'歌曲语言筛选'}).selectOption('en');
     assert.equal(await page.locator('.mobile-song').count(),1);
     assert.match(await page.locator('.mobile-song h2').innerText(),/Cute/);
@@ -128,7 +164,19 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     await page.waitForFunction(()=>!document.querySelector('audio').paused);
     await page.waitForFunction(()=>document.querySelector('audio').currentTime>.03);
     assert.equal(playbackCount,1);
-    await page.evaluate(()=>document.querySelector('audio').pause());
+    assert.equal(await page.locator('.mobile-song.is-playing h2').innerText(),'晚风路过');
+    const playButton=page.getByRole('button',{name:'播放 晚风路过',exact:true});
+    await playButton.press('Space');
+    assert.ok(await page.locator('audio').evaluate(a=>a.paused));
+    await playButton.press('Space');
+    await page.waitForFunction(()=>!document.querySelector('audio').paused);
+    await playButton.press('Space');
+    await page.locator('.mobile-song.is-playing').waitFor({state:'detached'});
+    await page.getByRole('combobox',{name:'歌曲语言筛选'}).selectOption('en');
+    await page.locator('.mobile-player').getByRole('button',{name:'晚风路过',exact:true}).click();
+    await page.waitForFunction(()=>document.activeElement?.id==='song-card-one:0');
+    assert.ok(await page.locator('audio').evaluate(a=>a.paused));
+    assert.equal(playbackCount,1);
     await page.getByRole('button',{name:'显示歌词',exact:true}).click();
     const lyricPanel=page.getByRole('region',{name:'歌曲歌词',exact:true});
     await lyricPanel.locator('.mobile-lyric-line').nth(8).waitFor();
@@ -191,6 +239,11 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     await page.waitForFunction(()=>document.querySelector('.mobile-now strong')?.textContent==='Cute Little Problem');
     await lyricPanel.locator('.mobile-lyric-line').first().waitFor();
     assert.equal(await lyricPanel.getByRole('combobox',{name:'歌词翻译'}).inputValue(),'zh-cn');
+    await player.getByRole('button',{name:'Cute Little Problem',exact:true}).click();
+    await lyricPanel.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.activeElement?.id==='song-card-two:0');
+    await page.getByRole('button',{name:'显示歌词',exact:true}).click();
+    await lyricPanel.locator('.mobile-lyric-line').first().waitFor();
     const savedTranslations=twoTranslations;twoTranslations=[];
     await lyricPanel.getByRole('button',{name:'收起歌词',exact:true}).click();
     await page.getByRole('button',{name:'显示歌词',exact:true}).click();
@@ -299,7 +352,7 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
       }else if(url.pathname==='/v1/music/jobs/cover-1/songs/0/language'){
         const language=route.request().postDataJSON().language||'ja';desktopJobs[0].song_languages['0']=language;json={language,source:'manual'};
       }else if(url.pathname.endsWith('/lyric-translations'))json={translations:[]};
-      else if(url.pathname.endsWith('/playback-versions'))json={default:null,versions:[]};
+      else if(url.pathname.endsWith('/playback-versions')||url.pathname.endsWith('/lyrics-versions'))json={default:null,versions:[]};
       else if(url.pathname.endsWith('/generation-model'))json={models:[],model_id:null,original_id:null};
       else if(url.pathname==='/v1/music/workspaces/Album/songs')json=[{job_id:'cover-1',song_index:0,title:'Cover 1',position:0,is_lead:false}];
       else if(url.pathname==='/v1/music/albums')json=[{name:'Album',title:'Album release',count:1,created:1},{name:'Other',title:'Other release',count:0,created:2}];
@@ -542,6 +595,8 @@ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt '
     };
     await assertMainPlayerLayout();
     if(process.env.MUSIC_UI_SCREENSHOTS)await desktopPage.screenshot({path:path.join(process.env.MUSIC_UI_SCREENSHOTS,'desktop-player-bottom.png'),animations:'disabled'});
+    await desktopPage.setViewportSize({width:1440,height:740});
+    await assertSongSearchLayout(desktopPage);
     await desktopPage.setViewportSize({width:1100,height:900});
     await assertMainPlayerLayout();
     await desktopPage.getByRole('button',{name:'关闭播放器',exact:true}).click();
