@@ -2,13 +2,14 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 import time
 import uuid
 
 class RecentStore:
     def __init__(self, path):
         self.path = path
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS recent_operations (
                     id TEXT PRIMARY KEY, created REAL, name TEXT, mode TEXT,
@@ -34,7 +35,7 @@ class RecentStore:
                 layer['maskSource'] = asset(layer['maskSource'])
         if value['mask']:
             value['mask'] = asset(value['mask'])
-        with sqlite3.connect(self.path, timeout=30) as db:
+        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             latest = db.execute('SELECT id,fingerprint FROM recent_operations ORDER BY rowid DESC LIMIT 1').fetchone()
             if latest and latest[1] == fingerprint:
@@ -50,12 +51,12 @@ class RecentStore:
             return {'id':id}
 
     def list(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
             return [dict(r) for r in db.execute('SELECT id,created,name,mode,prompt,layers FROM recent_operations ORDER BY rowid DESC')]
 
     def get(self, id):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('BEGIN')
             row = db.execute('SELECT content FROM recent_operations WHERE id=?',(id,)).fetchone()
             if row is None:

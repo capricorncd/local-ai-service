@@ -38,3 +38,39 @@ def test_unexpected_batch_frame_or_channel_layout_is_rejected(shape):
 
 def test_output_values_are_clamped():
     assert decoded_to_pixels(np.array([[[-1, .5, 2]]],dtype=np.float32)).tolist()==[[[0, 128, 255]]]
+
+def test_local_face_composite(tmp_path,monkeypatch):
+    import face_edit
+    files=[tmp_path/'ref.png',tmp_path/'base.png']
+    Image.new('RGB',(900,500),'white').save(files[0])
+    base=Image.new('RGBA',(640,640),(35,16,100,211))
+    base.save(files[1])
+    monkeypatch.setattr(face_edit,'find_face',lambda image,role:(160,120,160,160))
+    crops,mask,size=face_edit.prepare_faces(files,(1,0))
+    assert size==base.size and crops[0][2]-crops[0][0]==200
+    result=face_edit.merge_face(files[1],crops[1],mask,Image.new('RGB',(768,768),'red'))
+    assert result.size==base.size
+    assert result.getpixel((240,200))==(255,0,0,211)
+    allowed=Image.new('L',base.size)
+    allowed.paste(mask,crops[1])
+    outside=np.asarray(allowed)==0
+    assert np.array_equal(np.asarray(result)[outside],np.asarray(base)[outside])
+
+def test_weight_mode_keeps_quantized_models_and_respects_vram(tmp_path):
+    import json
+    from worker import weight_mode
+    path=tmp_path/'test.safetensors'
+    def header(dtype):
+        data=json.dumps({'layer.weight':{'dtype':dtype}}).encode()
+        path.write_bytes(len(data).to_bytes(8,'little')+data)
+    header('BF16')
+    assert weight_mode(path,'krea2','auto',(8,9),path.stat().st_size)=='fp8'
+    assert weight_mode(path,'krea2','auto',(8,6),1)=='native'
+    assert weight_mode(path,'krea2','auto',(8,9),100000)=='native'
+    assert weight_mode(path,'krea2','bf16',(8,9),1)=='bf16'
+    assert weight_mode(path,'krea2','native',(8,9),1)=='native'
+    assert weight_mode(path,'qwen_image21','auto',(8,9),1)=='native'
+    for dtype in ['I8','F8_E4M3','U8']:
+        header(dtype)
+        assert weight_mode(path,'krea2','auto',(8,9),1)=='native'
+        assert weight_mode(path,'krea2','bf16',(8,9),1)=='native'

@@ -199,6 +199,7 @@ def test_krea_catalog_job_selection_and_config_snapshot(client,tmp_path,monkeypa
         if state['status'] in ('completed','failed'):break
         time.sleep(.01)
     assert state['status']=='completed',state
+    assert state['created'] <= state['started_at'] <= state['finished_at']
     snapshot=captured[0]
     assert snapshot['request']['engine']=='krea2'
     assert snapshot['request']['lora']==str(lora)
@@ -285,3 +286,78 @@ def test_model_directories_and_catalog_survive_service_restart(client,tmp_path):
     assert restored['catalog']==first['catalog']
     assert restored['catalog']['krea2'][0]['path']==selected
     assert len(restored['catalog']['loras']['krea2'])==1
+
+def test_adapter_stack_and_triggers(tmp_path):
+    from domain import read_triggers
+    first = tmp_path / 'one.safetensors'
+    second = tmp_path / 'two.safetensors'
+    first.with_suffix('.civitai.info').write_text(json.dumps({'trainedWords':['ocean','Blue']}))
+    assert read_triggers(first,{}) == 'ocean, Blue'
+    assert read_triggers(second,{'__metadata__':{'trigger_words':'light'}}) == 'light'
+    assert read_triggers(second,{'__metadata__':{'ss_tag_frequency':'{"1_mio":{"mio":1}}'}}) == 'mio'
+    assert read_triggers(second,{'__metadata__':{'ss_tag_frequency':'{"img":{"tree":2}}'}}) == ''
+    stack = [{'path':str(first),'trigger':'ocean, Blue'}, {'path':str(second),'trigger':'blue, light'}]
+    req = Generate(prompt='ocean portrait',loras=stack)
+    assert build_prompt(req) == 'Blue, light, ocean portrait'
+    req.loras[1].strength=0
+    assert build_prompt(req) == 'Blue, ocean portrait'
+    with pytest.raises(ValidationError):
+        Generate(prompt='portrait',loras=stack*2)
+    assert '<image1>' in build_prompt(Generate(mode='multi',references=['x','y'],prompt='edit'))
+
+
+def test_job_timing_upgrade_and_cancel(tmp_path):
+    import sqlite3
+    with sqlite3.connect(tmp_path/'images.sqlite3') as db:
+        db.execute('CREATE TABLE jobs (id TEXT PRIMARY KEY, created REAL, status TEXT, request TEXT, error TEXT, progress INTEGER DEFAULT 0)')
+    app=create_app(tmp_path)
+    with sqlite3.connect(tmp_path/'images.sqlite3') as db:
+        db.execute('INSERT INTO jobs(id,created,status,request) VALUES(?,?,?,?)',('waiting',10,'queued','{}'))
+    with TestClient(app) as c:
+        c.headers['Authorization']='Bearer '+(tmp_path/'api-token').read_text()
+        result=c.post('/v1/jobs/waiting/cancel').json()
+        assert result['started_at'] is None and result['finished_at']>10
+        assert c.get('/v1/jobs/waiting').json()['finished_at']==result['finished_at']
+
+@pytest.mark.parametrize('text,roles',[
+    ('替换人物Picture 1 的脸为 Picture 2', (0,1)),
+    ('替换人物<image2> 的脸为 <image1>', (1,0)),
+    ('用 Picture 2 的脸替换 Picture 1 的脸', (0,1)),
+    ('把图1的脸换成图2的脸', (0,1)),
+    ('不要换脸，把图1的脸换成图2的脸', None),
+    ('把图1和图2拼接成一张对比图', None),
+    ('图1的人物穿上图2的裙子', None),
+])
+def test_face_roles(text,roles):
+    from domain import face_roles
+    req=Generate(engine='krea2',mode='multi',references=['a','b'],prompt=text)
+    assert face_roles(req)==roles
+    assert ('solely for facial identity' in build_prompt(req)) == bool(roles)
+    assert face_roles(req.model_copy(update={'mask':'mask'})) is None
+
+def test_recycle_only_selected_result(client,tmp_path,monkeypatch):
+    import app,sqlite3
+    job='b'*32
+    folder=tmp_path/'outputs'/job
+    folder.mkdir()
+    (folder/'image.png').write_bytes(png())
+    upload=tmp_path/'uploads'/'keep.png'
+    upload.write_bytes(png())
+    with sqlite3.connect(tmp_path/'images.sqlite3') as db:
+        db.execute("INSERT INTO jobs(id,created,status,request) VALUES(?,?,?,?)",(job,1,'running','{}'))
+    path='/v1/jobs/'+job
+    assert client.delete(path).status_code==409
+    with sqlite3.connect(tmp_path/'images.sqlite3') as db:
+        db.execute("UPDATE jobs SET status='completed' WHERE id=?",(job,))
+    def blocked(directory):
+        raise OSError('busy')
+    monkeypatch.setattr(app,'recycle_directory',blocked)
+    assert client.delete(path).status_code==409
+    assert client.get(path+'/image').status_code==200
+    dest=tmp_path/'simulated-trash'
+    monkeypatch.setattr(app,'recycle_directory',lambda directory: directory.rename(dest))
+    assert client.delete(path).status_code==200
+    assert (dest/'image.png').read_bytes()==upload.read_bytes()
+    assert client.get(path).status_code==404
+    assert client.delete(path).status_code==200
+    assert client.delete('/v1/jobs/invalid').status_code==400

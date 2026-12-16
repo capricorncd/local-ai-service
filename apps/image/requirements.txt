@@ -28,3 +28,6 @@ kornia>=0.7.1
 spandrel
 pydantic>=2,<3
 pydantic-settings>=2
+opencv-python==4.10.0.84
+Send2Trash==2.0.0
+pywin32==312; sys_platform == "win32"

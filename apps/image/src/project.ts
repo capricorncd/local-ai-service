@@ -4,9 +4,9 @@ export type Filters={brightness:number;contrast:number;saturate:number;blur:numb
 export const defaultFilters:Filters={brightness:100,contrast:100,saturate:100,blur:0,grayscale:0,sepia:0,invert:0};
 export type Layer={id:string;name:string;source:string;width:number;height:number;x:number;y:number;scale:number;opacity:number;visible:boolean;locked:boolean;reference:boolean;rotation?:number;scaleY?:number;blend?:keyof typeof blendModes;text?:TextStyle;filters?:Filters;originalSource?:string;maskSource?:string};
 export type Mode='text'|'continue'|'transparent'|'extract'|'panorama'|'fidelity'|'brush'|'circle'|'mask'|'alpha'|'multi';
-export type Project={format:'local-ai-image';version:1;name:string;documentId?:string;width:number;height:number;layers:Layer[];active:string|null;mask:string|null;prompt:string;negative:string;mode:Mode;steps:number;cfg:number;seed:number;lora:string;lora_strength:number};
+export type Project={format:'local-ai-image';version:1;name:string;documentId?:string;width:number;height:number;layers:Layer[];active:string|null;mask:string|null;prompt:string;negative:string;mode:Mode;steps:number;cfg:number;seed:number;loras?:import('./LoraList').Adapter[];lora:string;lora_strength:number};
 export const modes:Record<Mode,string>={text:'文生图',continue:'继续创作',transparent:'透明 PNG',extract:'主体提取',panorama:'全景图',fidelity:'人物 / 产品保真',brush:'涂抹编辑',circle:'圈选编辑',mask:'独立遮罩',alpha:'透明图编辑',multi:'多图编辑'};
-export const emptyProject=():Project=>({format:'local-ai-image',version:1,documentId:crypto.randomUUID(),name:'未命名工程',width:1024,height:1024,layers:[],active:null,mask:null,prompt:'',negative:'',mode:'text',steps:30,cfg:4,seed:-1,lora:'',lora_strength:0.8});
+export const emptyProject=():Project=>({format:'local-ai-image',version:1,documentId:crypto.randomUUID(),name:'未命名工程',width:1024,height:1024,layers:[],active:null,mask:null,prompt:'',negative:'',mode:'text',steps:25,cfg:1,seed:-1,lora:'',lora_strength:0.8});
 export const canvasPresets=[[1024,1024],[1344,768],[768,1344],[2048,1024],[1024,2048],[512,512]] as const;
 export function validCanvas(width:number,height:number){return [width,height].every(n=>Number.isInteger(n)&&n>=1&&n<=20000)&&width*height<=20_000_000;}
 /** Documents retain native pixels. Inference uses fitCanvasToBackground's bounded dimensions separately. */
@@ -42,6 +42,7 @@ export function parseProject(value:unknown):Project{
   if(!validCanvas(p.width,p.height))throw Error('画布大小无效');
   if(typeof p.prompt!=='string'||p.prompt.length>12000||typeof p.negative!=='string'||p.negative.length>4000||!validNumber(p.steps,1,80)||!Number.isInteger(p.steps)||!validNumber(p.cfg,1,10)||!validNumber(p.seed,-1,2**32-1)||!Number.isInteger(p.seed))throw Error('工程参数无效');
   if(p.lora!==undefined&&(typeof p.lora!=='string'||p.lora.length>4096)||p.lora_strength!==undefined&&!validNumber(p.lora_strength,0,2))throw Error('工程 LoRA 参数无效');
+  if(p.loras!==undefined&&(!Array.isArray(p.loras)||p.loras.some(a=>!a||typeof a.path!=='string'||!a.path||a.path.length>4096||!Number.isFinite(a.strength)||a.strength<0||a.strength>2||(a.trigger!==undefined&&(typeof a.trigger!=='string'||a.trigger.length>2048)))))throw Error('LoRA 列表格式错误');
   const data=(s:unknown)=>typeof s==='string'&&s.length<45_000_000&&/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
   const ids=new Set<string>();
   for(const l of p.layers){

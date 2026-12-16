@@ -1,3 +1,4 @@
+import {Select} from '@local-ai/ui';
 import {DialogActions} from '../../../packages/ui/src/Dialog';
 import {useEffect, useState} from 'react';
 import {Check, FolderOpen, Loader2, X} from 'lucide-react';
@@ -47,7 +48,7 @@ export function ModelConfiguration({value,onSaved,notify,activeTab}:{value:Resul
   return <>
     {(['models','runtime'] as const).map(tab=><div key={tab} role="tabpanel" id={'image-panel-'+tab} aria-labelledby={'image-tab-'+tab} hidden={activeTab!==tab}>
       <p className="settings-help">{tab==='models'?'在此指定模型和 LoRA 目录，保存后刷新右侧选择列表。主模型、VAE、编码器也可分别指定完整路径；空目录沿用同一模型库下的对应目录，不下载或移动权重。':'配置图片推理使用的 Python 和代码目录。'} 修改立即保留在本机草稿，退出前自动保存；点击「保存配置」可立即应用。</p>
-      {tab==='models'&&<label className="model-family-select">模型系列<select aria-label="配置模型系列" value={family} onChange={e=>setFamily(e.target.value)}><option value="qwen_image21">Qwen Image 2.1</option><option value="krea2">Krea2</option></select></label>}
+      {tab==='models'&&<label className="model-family-select">模型系列<Select aria-label="配置模型系列" value={family} onChange={e=>setFamily(e.target.value)}><option value="qwen_image21">Qwen Image 2.1</option><option value="krea2">Krea2</option></Select></label>}
       <div className="model-fields">{fields.filter(([key])=>tab==='runtime'?['python','core'].includes(key):!['python','core'].includes(key)&&(family==='krea2'?key.startsWith('krea2_'):!key.startsWith('krea2_'))).map(([key,label])=>{
         const status=fieldState(key),id='image-config-'+key;
         return <label key={key} htmlFor={id}>

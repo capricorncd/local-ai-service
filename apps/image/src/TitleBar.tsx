@@ -3,7 +3,7 @@ import {isTauri} from '@tauri-apps/api/core';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {ChevronDown,Minus,Square,Copy,X} from 'lucide-react';
 
-export function TitleBar({name,onNameChange,connected,notify,children,documentOpen=true}:{name:string;onNameChange:(name:string)=>void;connected:boolean;notify:(error:unknown)=>void;children:ReactNode;documentOpen?:boolean}) {
+export function TitleBar({name,onNameChange,connected,notify,children,documentOpen=true}:{name?:string;onNameChange?:(name:string)=>void;connected:boolean;notify:(error:unknown)=>void;children:ReactNode;documentOpen?:boolean}) {
   const [open,setOpen]=useState(false),[maximized,setMaximized]=useState(false);
   const menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
   const desktop=isTauri();
@@ -37,7 +37,7 @@ export function TitleBar({name,onNameChange,connected,notify,children,documentOp
         items[next]?.focus();
       }}>{children}</div>
     </div>
-    <input className="project-name" aria-label="工程名称" disabled={!documentOpen} value={documentOpen?name:'未打开文档'} onChange={event=>onNameChange(event.target.value)}/>
+    {onNameChange&&<input className="project-name" aria-label="工程名称" disabled={!documentOpen} value={documentOpen?name:'未打开文档'} onChange={event=>onNameChange(event.target.value)}/>}
     <div className="titlebar-drag-space" data-tauri-drag-region/>
     <span className={'connection '+(connected?'ready':'')}>{connected?'已连接':'服务未连接'}</span>
     {desktop&&<div className="window-controls">

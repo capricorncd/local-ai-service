@@ -17,7 +17,7 @@ if (!(Test-Path -LiteralPath $imagePython)) {
     & $uv venv --python $python $envPath
     Assert-Success
 }
-& $uv pip install --python $imagePython 'torch==2.10.0' 'torchvision==0.25.0' --index-url https://download.pytorch.org/whl/cu128
+& $uv pip install --python $imagePython 'torch==2.10.0+cu130' 'torchvision==0.25.0+cu130' --index-url https://download.pytorch.org/whl/cu130
 Assert-Success
 & $uv pip install --python $imagePython -r (Join-Path $PSScriptRoot '../requirements.txt')
 Assert-Success
