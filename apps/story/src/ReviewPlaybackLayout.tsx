@@ -1,16 +1,28 @@
 import {useEffect,useRef,type CSSProperties,type KeyboardEvent,type ReactNode} from 'react';
 import {playbackTime,shotFrameDuration,shotScrollLeft} from './storyboardPlayback';
+import {mentionParts} from './mentionText';
+import type {Asset} from './types';
 import './StoryboardPlayer.css';
+
+function ShotDescription({text,assets}:{text:string;assets:Asset[]}){
+ // Keep the saved display name even when a historical asset is no longer available.
+ const parts=text.split(/@\[([^\]]+)\]\(asset:[^)]+\)/g);
+ return <p className="sb-shot-description">{parts.map((part,i)=>{
+  if(i%2===1)return <strong key={i}>@{part}</strong>;
+  if(!part.includes('@'))return part;
+  return mentionParts(part,assets).map(({text,asset},j)=>asset?<strong key={j}>{text}</strong>:text);
+ })}</p>;
+}
 
 export type PlaybackCard={id:string;number:number;title:string;start:number;duration:number;marked:boolean};
 
 type Props={
  cards:PlaybackCard[];index:number;fps:number;ratio:number;time:number;end:number;ready:boolean;playing:boolean;onlyNotes:boolean;
  onSeek:(time:number)=>void;onSelect:(index:number)=>void;onToggle:()=>void;media:ReactNode;notes:ReactNode;
- camera?:string;description?:string;status?:ReactNode;label:string;
+ assets:Asset[];camera?:string;description?:string;status?:ReactNode;label:string;
 };
 
-export function ReviewPlaybackLayout({cards,index,fps,ratio,time,end,ready,playing,onlyNotes,onSeek,onSelect,onToggle,media,notes,camera,description,status,label}:Props){
+export function ReviewPlaybackLayout({assets,cards,index,fps,ratio,time,end,ready,playing,onlyNotes,onSeek,onSelect,onToggle,media,notes,camera,description,status,label}:Props){
  const current=cards[index],region=useRef<HTMLDivElement>(null),list=useRef<HTMLElement>(null);
  useEffect(()=>{const frame=requestAnimationFrame(()=>region.current?.focus({preventScroll:true}));return()=>cancelAnimationFrame(frame)},[]);
  useEffect(()=>{
@@ -35,7 +47,10 @@ export function ReviewPlaybackLayout({cards,index,fps,ratio,time,end,ready,playi
     <button type="button" disabled={!current||index===0} onClick={()=>onSelect(index-1)}>上一镜</button>
     <button type="button" className="primary" disabled={!ready} aria-keyshortcuts="Space" title="空格键播放或暂停" onClick={onToggle}>{playing?'暂停':'播放'}</button>
     <button type="button" disabled={!current||index>=cards.length-1} onClick={()=>onSelect(index+1)}>下一镜</button>
-    {(camera||description)&&<div className="sb-shot-details">{camera&&<span>{camera}</span>}{description&&<p className="sb-shot-description">{description}</p>}</div>}
+    {(camera||description)&&<div className="sb-shot-details">
+     {camera&&<span>{camera}</span>}
+     {description&&<ShotDescription text={description} assets={assets}/>}
+    </div>}
    </div>
    {status}
   </section>

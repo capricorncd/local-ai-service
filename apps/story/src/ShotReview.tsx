@@ -4,7 +4,7 @@ import {open} from '@tauri-apps/plugin-dialog';
 import {api,apiBase} from './api';
 import {useLiveResource} from './liveData';
 import {matchReviewShot,type ReviewCursor} from './reviewReport';
-import type {Shot} from './types';
+import type {Asset,Shot} from './types';
 import {ReviewPlaybackLayout} from './ReviewPlaybackLayout';
 import './ShotReview.css';
 
@@ -17,7 +17,7 @@ const nothing:Flush=async()=>{};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 type Cursor=React.MutableRefObject<ReviewCursor|null>;
-type FilmLayout={boardShots:Shot[];ratio:number;fps:number;onlyNotes:boolean;onShotChange:()=>void;reviewsRevision?:number};
+type FilmLayout={assets:Asset[];boardShots:Shot[];ratio:number;fps:number;onlyNotes:boolean;onShotChange:()=>void;reviewsRevision?:number};
 export function FilmImport({busy,onImport,onCancel}:{busy:boolean;onImport:(path:string,name:string)=>void;onCancel:()=>void}){
  const [path,setPath]=useState(''),[name,setName]=useState(''),[error,setError]=useState('');
  return <div className="review-import">
@@ -43,7 +43,7 @@ export function FilmReview({path,...player}:VersionProps){
  return report&&url?<ReviewPlayer initial={report} url={url} path={path} {...player}/>:<p role="status">正在读取镜头…</p>;
 }
 
-function ReviewPlayer({initial,url,path,register,busy,cursor,boardShots,ratio,fps,onlyNotes,onShotChange}:VersionProps&{initial:Report;url:string}){
+function ReviewPlayer({initial,url,path,register,busy,cursor,assets,boardShots,ratio,fps,onlyNotes,onShotChange}:VersionProps&{initial:Report;url:string}){
  const [openingIndex]=useState(()=>matchReviewShot(initial.shots,cursor.current));
  const [shots,setShots]=useState(initial.shots),[index,setIndex]=useState(openingIndex),[ready,setReady]=useState(false);
  const startRef=useRef(initial.shots[openingIndex].t);
@@ -158,7 +158,7 @@ function ReviewPlayer({initial,url,path,register,busy,cursor,boardShots,ratio,fp
   if(typeof el.requestVideoFrameCallback==='function')frame=el.requestVideoFrameCallback(tick);
   return()=>{if(frame)el.cancelVideoFrameCallback(frame);el.pause()}
  },[track]);
- return <ReviewPlaybackLayout label="预览片" cards={cards} index={index} fps={fps} ratio={ratio} time={time} end={end}
+ return <ReviewPlaybackLayout assets={assets} label="预览片" cards={cards} index={index} fps={fps} ratio={ratio} time={time} end={end}
   ready={ready} playing={playing} onlyNotes={onlyNotes} onSelect={select} onSeek={seek} onToggle={toggle}
   camera={boardShot&&[boardShot.shot_size,boardShot.angle,boardShot.camera_move].filter(Boolean).join(' · ')}
   description={current.action||boardShot?.description}

@@ -131,7 +131,7 @@ export function ReviewDialog({eid,title,revision,reviewsRevision,mode,onModeChan
    {adding&&<FilmImport busy={busy} onImport={importFilm} onCancel={()=>setAdding(false)}/>}
    {loadingBoard?<p role="status">正在读取历史分镜…</p>:mode==='storyboard'?<StoryboardPlayer key={history?.revision??'current'} {...board} {...history?.board}
      cursor={cursor} onShotChange={saveView} busy={busy} onlyNotes={onlyNotes} readOnly={!!history} saveStatus={history?'历史分镜 · 只读':board.saveStatus}/>:
-    versions&&version?<FilmReview key={version} path={films+'/'+version} reviewsRevision={reviewsRevision} boardShots={board.shots} ratio={board.width/board.height} fps={board.fps||24} onlyNotes={onlyNotes} register={filmSave} busy={busy} cursor={cursor} onShotChange={saveView}/>:<p role="status">正在读取审片版本…</p>}
+    versions&&version?<FilmReview key={version} path={films+'/'+version} reviewsRevision={reviewsRevision} assets={board.assets} boardShots={board.shots} ratio={board.width/board.height} fps={board.fps||24} onlyNotes={onlyNotes} register={filmSave} busy={busy} cursor={cursor} onShotChange={saveView}/>:<p role="status">正在读取审片版本…</p>}
   </div>
  </Modal>;
 }

@@ -36,7 +36,7 @@ try{
  const{StoryboardPlayer}=await import(out.href);const{storyboardTimeline,shotAtTime,storyboardImage,lyricAtTime,shotFrameDuration,shotScrollLeft}=await import(helper.href);
  assert.equal(shotFrameDuration(56/24,24),'2.08');assert.equal(shotFrameDuration(64/24,24),'2.16');assert.equal(shotFrameDuration(4.875,24),'4.21');assert.equal(shotFrameDuration(1.5,30),'1.15');assert.equal(shotFrameDuration(23.999999/24,24),'1.00');assert.equal(shotFrameDuration(NaN,24),'0.00');
  assert.equal(shotScrollLeft(0,200,20,100),undefined);assert.equal(shotScrollLeft(0,200,300,100),250);assert.equal(shotScrollLeft(250,200,0,100),0);
- const shots=[{id:'one',prompt:'@[歌手](asset:role) 抬眼',title:'眼睛',description:'抬眼看向窗外。',duration:3.5,image:'one.png',shot_size:'特写',angle:'平视',camera_move:'移焦'},{id:'two',title:'电话',description:'放下手里的电话。',duration:4,image:'two.png',shot_size:'近景',angle:'俯视',camera_move:'推近'}];
+ const shots=[{id:'one',prompt:'@[歌手](asset:role) 抬眼',title:'眼睛',description:'抬眼看向窗外。',duration:3.5,image:'one.png',shot_size:'特写',angle:'平视',camera_move:'移焦'},{id:'two',title:'电话',description:'@[守灯老人](asset:elder)把电话递给@[女旅人](asset:guest)。',duration:4,image:'two.png',shot_size:'近景',angle:'俯视',camera_move:'推近'}];
  const plan={song_title:'测试',duration_ms:7500,audio:'song.wav',karaoke:{lines:[{text:'一句',start_ms:500,end_ms:2000},{text:'二句',start_ms:3500,end_ms:5000},{text:'未对齐',start_ms:null,end_ms:null}]}};
  const timeline=storyboardTimeline(shots);assert.equal(timeline.at(-1).end,7.5);assert.equal(shotAtTime(timeline,3.499).shot.id,'one');assert.equal(shotAtTime(timeline,3.5).shot.id,'two');assert.equal(shotAtTime(timeline,9).shot.id,'two');
  const disabled=storyboardTimeline([{...shots[0],disabled:true},shots[1]]);assert.equal(disabled[1].start,3.5);assert.equal(storyboardImage(disabled[0].shot),'');assert.equal(storyboardImage({...shots[0],hidden_images:['one.png'],images:['two.png']}),'two.png');assert.equal(lyricAtTime(plan,3.5),'二句');assert.equal(lyricAtTime(plan,5),'');
@@ -47,6 +47,7 @@ try{
  const root=createRoot(document.querySelector('#root'));const settle=async()=>act(async()=>{await new Promise(r=>setTimeout(r,15));});
  await act(()=>root.render(React.createElement(StoryboardPlayer,{pid:'p',assets:[{id:'role',name:'歌手'}],prompt_prefix:'暖光',prompt_suffix:'浅景深',title:'测试',plan,shots,width:1376,height:768,fps:24,cursor:{current:null},onAnnotate(){},saveStatus:'已保存'})));await settle();
  assert(!document.querySelector('audio').controls);
+ assert.equal(document.querySelector('.review-note-panel').firstElementChild.tagName,'LABEL');
  const mention=document.querySelector('.review-note-panel .inline-asset');
  assert.equal(mention.textContent,'@歌手');
  assert.match(mention.parentElement.textContent,/暖光\n@歌手 抬眼\n浅景深/);
@@ -62,7 +63,8 @@ try{
  assert.equal(document.querySelector('.sb-stage').dataset.shotId,'one');assert.equal(document.querySelector('.sb-seek').max,'7.49');
  await act(()=>document.querySelector('.sb-controls .primary').click());assert.equal(document.querySelector('.sb-controls .primary').textContent,'暂停');
  await act(()=>{audio.currentTime=3.6;audio.dispatchEvent(new Event('timeupdate'));});await settle();assert.equal(document.querySelector('.sb-stage').dataset.shotId,'two');assert.equal(document.querySelector('.sb-caption').textContent,'二句');assert.equal(scrolls.at(-1).left,250);
- assert.deepEqual(details(),['近景 · 俯视 · 推近','放下手里的电话。']);
+ assert.deepEqual(details(),['近景 · 俯视 · 推近','@守灯老人把电话递给@女旅人。']);
+ assert.deepEqual(Array.from(document.querySelectorAll('.sb-shot-description strong'),node=>node.textContent),['@守灯老人','@女旅人']);
  const scrollCount=scrolls.length;await act(()=>{audio.currentTime=3.7;audio.dispatchEvent(new Event('timeupdate'));});assert.equal(scrolls.length,scrollCount,'same shot must not repeatedly steal scrolling');
  await act(()=>document.querySelector('.sb-controls button').click());assert.equal(audio.currentTime,0);assert.equal(document.querySelector('.sb-stage').dataset.shotId,'one');assert.equal(scrolls.at(-1).left,0);
  assert.deepEqual(details(),['特写 · 平视 · 移焦','抬眼看向窗外。']);
@@ -77,6 +79,25 @@ try{
  assert(requests.includes('/v1/projects/p/song.wav'));assert(requests.includes('/v1/projects/p/one.png'));const before=pauseCount;
  await act(()=>root.unmount());assert(pauseCount>before);assert.equal(revoked.length,created.length);
  assert.equal(await pressSpace(document.body),false);
+ const jumpRoot=createRoot(document.querySelector('#root'));
+ const durations=[2.4,3.6,6,5,6,5,4.16,5.22,5.54,5.22,5.72,6.34,5.76,5.851,4.589];
+ const jumpShots=durations.map((duration,i)=>({id:String(i+1),title:String(i+1),duration}));
+ await act(()=>jumpRoot.render(React.createElement(StoryboardPlayer,{pid:'p',assets:[],plan:{audio:'song.wav',duration_ms:80000},shots:jumpShots,width:1376,height:768,cursor:{current:null}})));
+ await settle();
+ const player=document.querySelector('audio');
+ for(const n of [13,14,15,14]){
+  await act(()=>document.querySelectorAll('.sb-shot-list button')[n-1].click());
+  if(n===14)assert.equal(player.currentTime,65.96);
+  await act(()=>{
+   if(n===14)player.currentTime=65.959998;
+   player.dispatchEvent(new Event('seeked'));
+   player.dispatchEvent(new Event('timeupdate'));
+  });
+  assert.equal(document.querySelector('.sb-stage').dataset.shotId,String(n));
+ }
+ await act(()=>{player.currentTime=71.811;player.dispatchEvent(new Event('timeupdate'));});
+ assert.equal(document.querySelector('.sb-stage').dataset.shotId,'15');
+ await act(()=>jumpRoot.unmount());
  const silentRoot=createRoot(document.querySelector('#root'));
  await act(()=>silentRoot.render(React.createElement(StoryboardPlayer,{pid:'p',assets:[{id:'role',name:'歌手'}],prompt_prefix:'暖光',prompt_suffix:'浅景深',title:'测试',plan:{...plan,audio:''},shots,width:1376,height:768,cursor:{current:null},onAnnotate(){},saveStatus:'已保存'})));
  const dialog=document.querySelector('.storyboard-player'),playButton=dialog.querySelector('.primary');
