@@ -1,4 +1,41 @@
-import type {Karaoke} from './LyricsPanel';
+import type {Karaoke,LyricWord} from './LyricsPanel';
+
+const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+
+// Preserve spaces with their neighbours. A separator never becomes a lyric token.
+export function wordGlyphs(text:string){
+ const glyphs:string[]=[];
+ let spaces='';
+ for(const {segment} of graphemes.segment(text)){
+  if(!segment.trim()){spaces+=segment;continue;}
+  glyphs.push(spaces+segment);
+  spaces='';
+ }
+ if(spaces&&glyphs.length)glyphs[glyphs.length-1]+=spaces;
+ return glyphs;
+}
+
+export function toggleWordBoundary(words:LyricWord[],index:number,after:number):LyricWord[]{
+ const word=words[index],glyphs=wordGlyphs(word.text);
+ if(after===glyphs.length){
+  const next=words[index+1];
+  if(!next)return words;
+  const start=word.start_ms??next.start_ms,end=next.end_ms??word.end_ms;
+  const merged={text:word.text+next.text,start_ms:start,end_ms:end,needs_review:word.needs_review||next.needs_review};
+  return [...words.slice(0,index),merged,...words.slice(index+2)];
+ }
+ if(after<=0||after>glyphs.length)return words;
+ const {start_ms:start,end_ms:end}=word;
+ let cut=null;
+ if(start!==null&&end!==null){
+  if(end-start<2)return words;
+  cut=Math.max(start+1,Math.min(end-1,start+Math.round((end-start)*after/glyphs.length)));
+ }
+ return [...words.slice(0,index),
+  {text:glyphs.slice(0,after).join(''),start_ms:start,end_ms:cut,needs_review:true},
+  {text:glyphs.slice(after).join(''),start_ms:cut,end_ms:end,needs_review:true},
+  ...words.slice(index+1)];
+}
 
 export function formatLyricTime(ms:number|null) {
  if(ms===null||!Number.isFinite(ms))return '';

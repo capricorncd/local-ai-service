@@ -1,7 +1,8 @@
 import {Select} from '../../../packages/ui/src/Select';
 import {useEffect,useId,useImperativeHandle,useMemo,useRef,useState,type Ref} from 'react';
 import {Autocomplete,Dialog,DialogActions} from '@local-ai/ui';
-import {ArrowLeftFromLine,ArrowLeftToLine,AudioLines,Play,LocateFixed,RotateCw,Eraser,Loader2,Pencil,X} from 'lucide-react';
+import {ArrowLeftFromLine,ArrowLeftToLine,AudioLines,Play,LocateFixed,RotateCw,SlidersHorizontal,Loader2,Pencil,X} from 'lucide-react';
+import {KaraokeWordEditor} from './KaraokeWordEditor';
 import type {Karaoke,VocalDelivery,VocalPart} from './LyricsPanel';
 import {formatLyricTime,parseLyricTime,retimeLine,setLineStart,shiftLine} from './karaokeTiming';
 import {anchorWordBounds,correctLineOverlaps,fillMissingWordTimes,lastLineAtPlayhead,lineTimingIssues} from './karaokeTiming';
@@ -31,7 +32,7 @@ function timingSignature(lines:Karaoke['lines']){
  ]));
 }
 
-export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTime,onSave,onCancel,onDraftChange,onPlayLine,onRealign,draftId,recoveryDraft,editorRef,dialogActions=false}:{data:Karaoke;durationMs?:number;time:()=>number;playbackTime:number;onSave:(data:Karaoke)=>Promise<void>;onCancel:()=>void;onDraftChange:(data:Karaoke)=>void;onPlayLine?:(start:number,end:number)=>Promise<void>;onRealign?:(ranges:RealignRange[],all:boolean)=>Promise<RealignResult>;draftId?:string;recoveryDraft?:Karaoke|null;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}) {
+export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTime,onSave,onCancel,onDraftChange,onPlayLine,playing,onSeek,onRealign,onAbortRealign,draftId,recoveryDraft,editorRef,dialogActions=false}:{data:Karaoke;durationMs?:number;time:()=>number;playbackTime:number;onSave:(data:Karaoke)=>Promise<void>;onCancel:()=>void;onDraftChange:(data:Karaoke)=>void;playing:boolean;onSeek:(position?:number)=>void;onAbortRealign:()=>void;onPlayLine?:(start:number,end:number)=>Promise<void>;onRealign?:(ranges:RealignRange[],all:boolean)=>Promise<RealignResult>;draftId?:string;recoveryDraft?:Karaoke|null;editorRef?:Ref<KaraokeEditorHandle>;dialogActions?:boolean}) {
  const formId=useId();
  const [vocalNotePresets]=useVocalNotePresets();
  const lineElements=useRef(new Map<number,HTMLDivElement>());
@@ -53,7 +54,8 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
  const [step,setStep]=useDraft('karaoke-timing-step-ms',500,value=>typeof value==='number'&&TIMING_STEPS_MS.includes(value));
  const [vocalMultiple,setVocalMultiple]=useState(false);
  const [undo,setUndo]=useState<{draft:Karaoke;values:Record<string,string>}|null>(null);
- const [realigning,setRealigning]=useState<number|'all'|null>(null);
+ const [realigning,setRealigning]=useState(false);
+ const [wordEdit,setWordEdit]=useState<number|null>(null);
  const [alignmentMessage,setAlignmentMessage]=useState('');
  const [hasSaved,setHasSaved]=useState(false);
  const [confirmation,setConfirmation]=useState<Confirmation|null>(null);
@@ -82,7 +84,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   fillMissingWordTimes(line)===line?anchorWordBounds(line):line)));
  const draftSignature=useMemo(()=>timingSignature(draft.lines),[draft.lines]);
  const dirty=draftSignature!==savedSignature||Object.keys(values).length>0;
- const working=busy||realigning!==null;
+ const working=busy||realigning;
  useImperativeHandle(editorRef,()=>({requestLeave(proceed){
   if(busy)return;
   if(dirty)setConfirmation({kind:'leave',proceed});else proceed();
@@ -148,13 +150,13 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   const range=lineRange(i,line);
   return range?{line_index:i,start_ms:range.start,end_ms:range.end,...(line.edit_from_text!==undefined?{replacement_text:line.text}:{})}:null;
  }),[draft,values,durationMs]);
- async function realign(target:number|'all'){
+ async function realignAll(){
   if(!onRealign||working)return;
-  const ranges=alignmentRanges.filter((range):range is RealignRange=>range!==null&&(target==='all'||target===range.line_index));
+  const ranges=alignmentRanges.filter((range):range is RealignRange=>range!==null);
   if(!ranges.length)return;
-  setRealigning(target);setError('');setAlignmentMessage('');
+  setRealigning(true);setError('');setAlignmentMessage('');
   try{
-   const result=await onRealign(ranges,target==='all');
+   const result=await onRealign(ranges,true);
    const aligned=new Map(result.lines.map(item=>[item.line_index,item.line]));
    setDraft(d=>({...d,lines:d.lines.map((line,i)=>{
     const words=aligned.get(i),range=alignmentRanges[i];
@@ -163,9 +165,9 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
    })}));
    setValues(v=>Object.fromEntries(Object.entries(v).filter(([key])=>!aligned.has(Number(key.split(':')[0])))));
    if(aligned.size)setUndo(null);
-   if(target==='all')setAlignmentMessage(t('已逐字对齐 {0} 行，跳过 {1} 行，失败 {2} 行',aligned.size,draft.lines.length-ranges.length,result.errors.length));
+   setAlignmentMessage(t('已逐字对齐 {0} 行，跳过 {1} 行，失败 {2} 行',aligned.size,draft.lines.length-ranges.length,result.errors.length));
    if(result.errors.length)setError(result.errors.map(item=>t('第 {0} 行：{1}',item.line_index+1,item.error)).join(' · '));
-  }catch(error){setError(String(error));}finally{setRealigning(null);}
+  }catch(error){setError(String(error));}finally{setRealigning(false);}
  }
  function applyLine(i:number,start:number|null,end:number|null){
   setDraft(d=>({...d,lines:d.lines.map((l,j)=>j!==i?l:start!==null&&end!==null&&end>start?anchorWordBounds(retimeLine(l,start,end)):{...l,start_ms:start,end_ms:end})}));
@@ -181,14 +183,6 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   }
   setDraft(d=>({...d,lines:d.lines.map((line,j)=>j===i?setLineStart(line,start):line)}));
   setValues(v=>Object.fromEntries(Object.entries(v).filter(([k])=>!k.startsWith(i+':')||k===i+':end')));
- }
- function applyWord(i:number,j:number,field:'start_ms'|'end_ms',ms:number|null) {
-  setDraft(d=>({...d,lines:d.lines.map((line,k)=>{
-   if(k!==i)return line;
-   const words=line.words.map((word,n)=>n===j?{...word,[field]:ms,needs_review:false}:word);
-   return anchorWordBounds({...line,words});
-  })}));
-  clearInputValue(`${i}:${j}:${field}`);
  }
  function clearInputValue(key:string){
   setValues(previous=>{
@@ -249,7 +243,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
   }catch{setError(t('时间格式应为 mm:ss.xxx'));}}}
  />;
  const saveButtons=<div className="karaoke-save-actions">
-  <button type="button" className="button light karaoke-batch-realign" disabled={working||!onRealign||!alignmentRanges.some(Boolean)} onClick={()=>setConfirmation({kind:'realign'})}>{realigning==='all'?<Loader2 size={14} className="spin"/>:<RotateCw size={14}/>} {t(realigning==='all'?'重新对齐中':'重新逐字对齐')}</button>
+  <button type="button" className="button light karaoke-batch-realign" disabled={working||!onRealign||!alignmentRanges.some(Boolean)} onClick={()=>setConfirmation({kind:'realign'})}>{realigning?<Loader2 size={14} className="spin"/>:<RotateCw size={14}/>} {t(realigning?'重新对齐中':'重新逐字对齐')}</button>
   <button type="submit" form={formId} className={dialogActions?'button primary karaoke-dialog-save':'button primary'} disabled={working||!dirty}>{t(busy?'保存中':'保存')}</button>
  </div>;
  const cancelButton=<button type="button" className="button light" disabled={busy} onClick={()=>{clearKaraokeDraft(draftId);onCancel();}}>{t('取消')}</button>;
@@ -352,11 +346,12 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
    {undo&&<button type="button" className="button light" disabled={working} onClick={()=>{setDraft(current=>({...undo.draft,lines:undo.draft.lines.map((line,i)=>({...line,vocal_parts:current.lines[i].vocal_parts,vocal_delivery:current.lines[i].vocal_delivery,vocal_note:current.lines[i].vocal_note}))}));setValues(undo.values);setUndo(null);setError('');}}>{t('撤销自动纠正')}</button>}
   </div>}
   <fieldset disabled={working}>{draft.lines.map((line,i)=>{
-   const range=alignmentRanges[i];
    const preview=previewRange(i,line);
    return <div ref={node=>{if(node)lineElements.current.set(i,node);else lineElements.current.delete(i);}} className={'karaoke-edit-line'+(active===i?' is-current':'')+(issues.has(i)?' has-timing-error':'')} aria-current={active===i?'true':undefined} key={i}>
     <div className="karaoke-edit-line-heading">
-     <strong data-vocal-tone={vocalTone(line.vocal_parts)}>{line.text}</strong><button type="button" className="icon-button" title={t('编辑本行歌词')} aria-label={t('编辑第 {0} 行歌词',i+1)} onClick={()=>setLyricEdit({index:i,text:line.text})}><Pencil size={14}/></button>{active===i&&<span className="karaoke-active-badge"><AudioLines size={14}/>{t('当前歌词')}</span>}<span className="karaoke-line-number">{i+1}</span>
+     <strong data-vocal-tone={vocalTone(line.vocal_parts)}>{line.text}</strong><button type="button" className="icon-button" title={t('编辑本行歌词')} aria-label={t('编辑第 {0} 行歌词',i+1)} onClick={()=>setLyricEdit({index:i,text:line.text})}><Pencil size={14}/></button>{active===i&&<span className="karaoke-active-badge"><AudioLines size={14}/>{t('当前歌词')}</span>}
+     <button type="button" className="button light karaoke-word-open" aria-haspopup="dialog" title={t('微调字词')} onClick={()=>{if(playing)onSeek();setWordEdit(i);}}><SlidersHorizontal size={14}/>{t('微调字词')}</button>
+     <span className="karaoke-line-number">{i+1}</span>
     </div>
     {issues.get(i)?.map(message=><p className="karaoke-line-error" key={message}>{message}</p>)}
     <div className="karaoke-time-fields">
@@ -392,19 +387,6 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
       placeholder={t('演绎补充说明')} value={line.vocal_note??''} disabled={working}
       options={vocalNotePresets} onChange={note=>updateVocalDetails(i,{vocal_note:note})}/>
     </div>
-    <details className="karaoke-word-details"><summary><span>{t('微调字词')}</span><span className="karaoke-word-actions">
-     <button type="button" className="button light" aria-label={t('第 {0} 行逐字重新对齐',i+1)} disabled={!range||!onRealign} onClick={e=>{
-      e.preventDefault();e.stopPropagation();void realign(i);
-     }}>{realigning===i?<Loader2 size={14} className="spin"/>:<RotateCw size={14}/>} {t(realigning===i?'重新对齐中':'该行逐字重新对齐')}</button>
-     <button type="button" className="button light" aria-label={t('清除第 {0} 行字词对齐',i+1)} disabled={!line.words.some(word=>word.start_ms!==null||word.end_ms!==null)} onClick={e=>{
-      e.preventDefault();e.stopPropagation();
-      setDraft(d=>({...d,lines:d.lines.map((current,j)=>j===i?{...current,needs_review:true,words:current.words.map(word=>({...word,start_ms:null,end_ms:null,needs_review:true}))}:current)}));
-      setValues(v=>Object.fromEntries(Object.entries(v).filter(([key])=>!key.startsWith(i+':'))));setError('');
-     }}><Eraser size={14}/>{t('清除字词对齐')}</button>
-    </span></summary>{line.words.map((word,j)=><div className="karaoke-edit-word" key={j}><span>{word.text}</span>{(['start_ms','end_ms'] as const).map(field=>{
-     const first=field==='start_ms'&&j===0,last=field==='end_ms'&&j===line.words.length-1;
-     return input(`${i}:${j}:${field}`,first?line.start_ms:last?line.end_ms:word[field],`${word.text} · ${t(field==='start_ms'?'开始':'结束')}`,ms=>applyWord(i,j,field,ms),false,first||last);
-    })}</div>)}</details>
    </div>;
   })}</fieldset>
   {dialogActions
@@ -415,6 +397,15 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
    </DialogActions>
    : <>{errorMessage}<div className="actions">{vocalMultipleSwitch}{timingControls}{locateButton}{saveButtons}{cancelButton}</div></>}
  </form>
+ {wordEdit!==null&&<KaraokeWordEditor index={wordEdit} line={draft.lines[wordEdit]} range={alignmentRanges[wordEdit]}
+  durationMs={durationMs} step={step} values={values} time={time} playbackTime={playbackTime} playing={playing}
+  onPlay={onPlayLine} onSeek={onSeek} onRealign={onRealign} onAbortRealign={onAbortRealign}
+  onClose={()=>setWordEdit(null)} onApply={words=>{
+   setDraft(current=>({...current,lines:current.lines.map((line,i)=>i===wordEdit
+    ?anchorWordBounds({...line,words,needs_review:words.some(word=>word.needs_review)}):line)}));
+   setValues(current=>Object.fromEntries(Object.entries(current).filter(([key])=>!(key.startsWith(wordEdit+':')&&key.split(':').length===3))));
+   setUndo(null);setError('');setAlignmentMessage('');setWordEdit(null);
+  }}/>}
  {lyricEdit&&<Dialog title={t('编辑第 {0} 行歌词',lyricEdit.index+1)} onClose={()=>setLyricEdit(null)} footer={<>
   <button type="button" className="button light" onClick={()=>setLyricEdit(null)}>{t('取消')}</button>
   <button type="submit" form={formId+'-lyric'} className="button primary" disabled={!lyricEdit.text.trim()||lyricEdit.text.trim()===draft.lines[lyricEdit.index].text}>{t('应用')}</button>
@@ -425,7 +416,7 @@ export function KaraokeEditor({data,durationMs=data.duration_ms,time,playbackTim
  </Dialog>}
  {confirmation?.kind==='realign'&&<Dialog title={t('重新逐字对齐')} onClose={()=>setConfirmation(null)} footer={<>
   <button type="button" className="button light" onClick={()=>setConfirmation(null)}>{t('取消')}</button>
-  <button type="button" className="button primary" onClick={()=>{setConfirmation(null);void realign('all');}}>{t('确定')}</button>
+  <button type="button" className="button primary" onClick={()=>{setConfirmation(null);void realignAll();}}>{t('确定')}</button>
  </>}>
   <p>{t('将重新对齐 {0} 行的字词，替换已有的字词时间。每行的开始和结束时间保持不变。',alignmentRanges.filter(Boolean).length)}</p>
  </Dialog>}

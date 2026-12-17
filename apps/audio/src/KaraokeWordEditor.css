@@ -1,0 +1,61 @@
+.ui-dialog:has(> .ui-dialog-layout > .ui-dialog-body > .karaoke-word-editor){
+ width:min(710px,calc(100vw - 32px));
+}
+.ui-dialog-body:has(> .karaoke-word-editor){padding-block:0;display:flex}
+.karaoke-word-editor{width:100%;min-width:0;display:flex;flex-direction:column;min-height:0}
+.karaoke-word-top{padding:16px 0 12px;flex:none}
+.karaoke-word-sentence{
+ text-align:center;padding:4px 8px;max-height:16vh;overflow:auto;
+ font-size:23px;font-weight:650;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.karaoke-word-sentence>span{display:inline-block;min-width:.5em}
+.karaoke-word-sentence[data-compact=true]{font-size:20px}
+.karaoke-word-sentence[data-compact=true] .karaoke-word-boundary[aria-pressed=false]{width:.48em;margin-inline:-.21em}
+.karaoke-word-sentence .is-current{color:var(--ui-accent-text);background:var(--ui-accent-soft);border-radius:4px}
+.karaoke-word-sentence .karaoke-word-boundary{
+ display:inline-block;position:relative;vertical-align:middle;cursor:pointer;
+ background:transparent;border:0;font-size:inherit;height:1.25em;width:.64em;margin:0 -.23em;padding:0;border-radius:4px;
+}
+.karaoke-word-sentence .karaoke-word-boundary[aria-pressed=true]{width:.85em;margin-inline:.08em}
+.karaoke-word-boundary::after{content:"";position:absolute;bottom:.16em;inset-inline:12%;height:3px;border-radius:2px}
+.karaoke-word-boundary[aria-pressed=true]::after{background:var(--ui-accent)}
+.karaoke-word-boundary:is(:hover,:focus-visible){background:var(--ui-accent-soft)}
+.karaoke-word-boundary[aria-pressed=false]:is(:hover,:focus-visible)::after{background:var(--ui-accent)}
+.karaoke-word-boundary[aria-pressed=true]:is(:hover,:focus-visible)::after{background:var(--ui-danger)}
+.karaoke-word-top .muted{text-align:center;font-size:12px;margin:4px 0 16px}
+.karaoke-word-transport,.karaoke-word-actions{display:flex;align-items:center;gap:10px}
+.karaoke-word-transport{font-size:12px;font-variant-numeric:tabular-nums;padding:9px 12px;border-radius:9px;background:var(--ui-raised)}
+.karaoke-word-transport input[type=range]{flex:1;min-width:32px;padding:0;height:18px;margin:0;box-shadow:none;accent-color:var(--ui-accent);cursor:pointer}
+.karaoke-word-actions{margin-top:14px;flex-wrap:wrap;gap:8px}
+.karaoke-word-actions .icon-button{margin-left:auto}
+.karaoke-word-editor .button{gap:6px;font-size:12px;padding:7px 11px;min-height:32px}
+.karaoke-word-editor .button.light{border-color:var(--ui-border);background:var(--ui-surface);color:var(--ui-text)}
+.karaoke-word-editor .button.light:not(:disabled):hover{border-color:var(--ui-accent);background:var(--ui-accent-soft);color:var(--ui-accent-text)}
+.karaoke-word-list{min-height:0;overflow:auto;overscroll-behavior:contain;padding-bottom:12px}
+.karaoke-word-head,.karaoke-edit-word{
+ display:grid;grid-template-columns:minmax(5rem,1fr) repeat(2,172px) 44px;align-items:center;gap:16px;
+ padding:9px 12px;min-width:540px;
+}
+.karaoke-word-head{position:sticky;top:0;z-index:1;background:var(--ui-raised);color:var(--ui-muted);font-size:12px;border-radius:6px}
+.karaoke-edit-word{border-bottom:1px solid var(--ui-border)}
+.karaoke-edit-word:last-child{border-bottom:none}
+.karaoke-edit-word.is-current{background:var(--ui-accent-soft)}
+.karaoke-edit-word strong{font-size:15px;overflow-wrap:anywhere;white-space:pre-wrap}
+.karaoke-edit-word.has-timing-error strong{color:var(--ui-danger)}
+.karaoke-edit-word input[aria-invalid=true]:enabled{border-color:var(--ui-danger)}
+.karaoke-word-time{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:7px;align-items:center}
+.karaoke-word-time input{min-width:0;padding:8px 10px;font-size:14px;height:36px}
+.karaoke-word-editor :is(.karaoke-time-button,.karaoke-word-preview){padding:0;width:34px;height:34px}
+.karaoke-word-editor .karaoke-word-preview{justify-self:center}
+.karaoke-word-head span:last-child{text-align:center}
+@media(max-width:650px){
+ .karaoke-word-head,.karaoke-edit-word{gap:8px;grid-template-columns:minmax(60px,1fr) repeat(2,148px) 40px;min-width:444px;padding-inline:6px}
+ .karaoke-word-time input{padding-inline:6px;font-size:13px}
+ .karaoke-word-transport{flex-wrap:wrap}
+}
+@media(max-height:650px){
+ .karaoke-word-top{padding-block:8px}
+ .karaoke-word-top .muted{margin:0 0 6px}
+ .karaoke-word-actions{margin-top:8px}
+ .karaoke-word-sentence{font-size:18px}
+}

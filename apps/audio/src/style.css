@@ -188,7 +188,7 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 .karaoke-time-field>.karaoke-time-button{grid-area:2/2}
 .karaoke-time-clear{grid-area:2/1;justify-self:end;z-index:1;display:grid;place-items:center;width:24px;height:24px;margin-inline-end:4px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ui-muted)}
 .karaoke-time-clear:hover,.karaoke-time-clear:focus-visible{background:var(--ui-raised);color:var(--ui-text)}
-.karaoke-time-fields input,.karaoke-edit-word input{font-variant-numeric:tabular-nums}.karaoke-editor summary{cursor:pointer;color:var(--ui-accent-text);padding:8px 0}.karaoke-edit-word{display:grid;grid-template-columns:minmax(80px,1fr) 135px 135px;align-items:center;gap:10px;margin:6px 0}.karaoke-editor>.actions{margin-top:16px}.now-playing-lyrics{width:100%;min-width:0;border-top:1px solid var(--border);background:var(--ui-surface)}.now-playing-lyrics .karaoke-stage{padding:12px 20px;border-radius:0;background:var(--ui-raised)}.now-playing-lyrics .karaoke-current{font-size:22px;min-height:1.6em}.now-playing-lyrics .karaoke-next{margin-top:2px;font-size:12px}@media(max-width:650px){.karaoke-edit-word{grid-template-columns:1fr 110px 110px}.karaoke-time-fields .button{font-size:11px;padding:10px}}
+.karaoke-time-fields input,.karaoke-edit-word input{font-variant-numeric:tabular-nums}.karaoke-editor>.actions{margin-top:16px}.now-playing-lyrics{width:100%;min-width:0;border-top:1px solid var(--border);background:var(--ui-surface)}.now-playing-lyrics .karaoke-stage{padding:12px 20px;border-radius:0;background:var(--ui-raised)}.now-playing-lyrics .karaoke-current{font-size:22px;min-height:1.6em}.now-playing-lyrics .karaoke-next{margin-top:2px;font-size:12px}@media(max-width:650px){.karaoke-edit-word{grid-template-columns:1fr 110px 110px}.karaoke-time-fields .button{font-size:11px;padding:10px}}
 
 /* Selected songs open an independently scrolling details pane. */
 .song-timing{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px;min-width:0;font-size:11px;line-height:1.7}
@@ -374,11 +374,7 @@ label>.ui-autocomplete{margin-top:.5625rem}.library-tools>.ui-autocomplete{width
 
 .music-workspace>.music-composer-panel>.music-pane-header{min-height:56px;padding:14px 32px}
 .song-details-header{min-height:56px;padding:10px 22px}
-.karaoke-editor .karaoke-word-details>summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 0;list-style:none}
-.karaoke-word-details>summary::before{content:"▸";color:var(--ui-accent-text)}
-.karaoke-word-details[open]>summary::before{content:"▾"}
-.karaoke-word-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
-.karaoke-editor .karaoke-word-actions .button{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:6px 10px}
+.karaoke-editor .button.karaoke-word-open{flex:none;gap:6px;padding:5px 10px;font-size:12px;min-height:28px}
 
 .music-song-filters{container: song-filters / inline-size}
 .song-filter-dropdown[data-open-above]>.song-filter-popover{top:auto;bottom:calc(100% + 7px)}

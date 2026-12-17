@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 const source=fs.readFileSync(new URL('../src/karaokeTiming.ts',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const {setLineStart,shiftLine,retimeLine,anchorWordBounds,lineTimingIssues,correctLineOverlaps,fillMissingWordTimes,playbackWords,stageLineIndex,lastLineAtPlayhead}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {wordGlyphs,toggleWordBoundary,setLineStart,shiftLine,retimeLine,anchorWordBounds,lineTimingIssues,correctLineOverlaps,fillMissingWordTimes,playbackWords,stageLineIndex,lastLineAtPlayhead}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const line={text:'お茶も入',start_ms:23629,end_ms:25190,words:[
  {text:'お',start_ms:23629,end_ms:24145,needs_review:false},
  {text:'茶',start_ms:24159,end_ms:24632,needs_review:true},
@@ -12,6 +12,19 @@ const line={text:'お茶も入',start_ms:23629,end_ms:25190,words:[
  {text:'入',start_ms:24772,end_ms:25190},
 ]};
 const original=structuredClone(line);
+const phrase='  e\u0301👩‍🎤　夜 _ ';
+assert.deepEqual(wordGlyphs(phrase),['  e\u0301','👩‍🎤','　夜',' _ ']);
+const oneWord={text:phrase,start_ms:1590,end_ms:1992,needs_review:false};
+const rest={text:'风',start_ms:2120,end_ms:2400,needs_review:false};
+const split=toggleWordBoundary([oneWord,rest],0,2);
+assert.deepEqual(split.map(w=>[w.text,w.start_ms,w.end_ms]),[['  e\u0301👩‍🎤',1590,1791],['　夜 _ ',1791,1992],['风',2120,2400]]);
+assert.equal(split[2],rest);
+assert.equal(toggleWordBoundary(split,0,2)[0].text,phrase,'Separators never enter lyric text or delete a literal underscore');
+const merged=toggleWordBoundary(split,1,2);
+assert.deepEqual([merged[1].text,merged[1].start_ms,merged[1].end_ms],['　夜 _ 风',1791,2400]);
+assert.deepEqual(toggleWordBoundary([{...oneWord,start_ms:null,end_ms:null}],0,1).map(w=>[w.start_ms,w.end_ms]),[[null,null],[null,null]]);
+const tiny=[{...oneWord,end_ms:1591}];
+assert.equal(toggleWordBoundary(tiny,0,2),tiny,'Do not create zero-duration words');
 for(const delta of [-1000,-200,-100,0,100,200,500,3000]){
  const shifted=shiftLine(line,delta);
  assert.equal(shifted.start_ms,line.start_ms+delta);

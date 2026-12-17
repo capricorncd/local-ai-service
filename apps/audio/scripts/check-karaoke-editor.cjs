@@ -27,6 +27,11 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   const alignment={id:new URLSearchParams(location.search).get('alignment')||'alignment',status:'succeeded',result:{files:['json','lrc','srt','ass'].map(format=>({url:'/karaoke.'+format,kind:'lyrics',format})),karaoke:{duration_ms:10000,lines}}};
   const song={job:{id:'song',result:{files:[{url:'/source.wav'}]}},index:0,title:'Manual timing fixture'};
   const state=new URLSearchParams(location.search).get('state');
+  if(state==='word-edit'){
+   lines[0]={text:'晚风吹过',vocal_parts:['female'],vocal_note:'轻唱',start_ms:1000,end_ms:2800,words:[
+    {text:'晚风',start_ms:1000,end_ms:1800},{text:'吹',start_ms:1900,end_ms:2300},{text:'过',start_ms:2400,end_ms:2800}
+   ]};
+  }
   if(state==='missing-first-word'){
    lines[0]={text:'うしろ',vocal_parts:['male'],start_ms:1000,end_ms:1800,words:[
     {text:'う',start_ms:null,end_ms:null},{text:'し',start_ms:1000,end_ms:1400},{text:'ろ',start_ms:1400,end_ms:1800}
@@ -171,21 +176,56 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
    await page.waitForFunction(seconds=>Math.abs(document.querySelector('audio').currentTime-seconds)<.01,seconds);
   };
   const current=page.locator('.karaoke-edit-line[aria-current="true"]');
-  const wordTimes=row=>row.locator('.karaoke-edit-word input').evaluateAll(inputs=>inputs.map(input=>input.value));
+  const wordEditor=page.locator('.karaoke-word-editor');
+  const wordDialog=wordEditor.locator('xpath=ancestor::dialog[1]');
+  const wordRows=wordEditor.locator('.karaoke-edit-word');
+  const wordInputs=wordRows.locator('input');
+  const applyWordEdit=wordDialog.getByRole('button',{name:'应用',exact:true});
+  const realign=wordEditor.getByRole('button',{name:'第 1 行逐字重新对齐',exact:true});
+  const clearWordButton=n=>wordEditor.getByRole('button',{name:'清除第 '+n+' 行字词对齐',exact:true});
+  const openWords=async row=>{
+   await row.locator('.karaoke-word-open').click();
+   await wordEditor.waitFor();
+  };
+  const closeWords=async(name='取消')=>{
+   await wordDialog.getByRole('button',{name,exact:true}).click();
+   await wordEditor.waitFor({state:'detached'});
+  };
+  const readWordTimes=()=>wordInputs.evaluateAll(inputs=>inputs.map(input=>input.value));
+  const clearWords=async n=>{
+   await openWords(rows.nth(n-1));
+   await clearWordButton(n).click();
+   await closeWords('应用');
+  };
+  const realignFirstLine=async()=>{
+   await openWords(rows.first());
+   await realign.click();
+   await wordRows.nth(2).waitFor();
+   await closeWords('应用');
+  };
+  const wordTimes=async row=>{
+   await openWords(row);
+   const times=await readWordTimes();
+   await closeWords();
+   return times;
+  };
   assert.equal(await page.locator('.karaoke-edit-line.has-timing-error').count(),2,'Both sides of an overlapping range are highlighted');
   await page.getByRole('button',{name:'自动纠正时间',exact:true}).click();
   assert.equal(await page.locator('.karaoke-edit-line.has-timing-error').count(),0);
   assert.equal(await rows.nth(1).getByRole('textbox',{name:'第 2 行开始',exact:true}).inputValue(),'00:03.250');
   await page.getByRole('button',{name:'撤销自动纠正',exact:true}).click();
   assert.equal(await rows.nth(1).getByRole('textbox',{name:'第 2 行开始',exact:true}).inputValue(),'00:03.000');
-  const edgeInputs=rows.nth(0).locator('.karaoke-edit-word input');
-  assert.equal(await edgeInputs.first().isDisabled(),true,'The first word start is owned by the line');
-  assert.equal(await edgeInputs.last().isDisabled(),true,'The last word end is owned by the line');
-  await rows.nth(0).locator('summary').click();
-  await edgeInputs.nth(1).fill('00:02.000');await edgeInputs.nth(1).blur();
+  assert.equal(await rows.locator('.karaoke-word-open + .karaoke-line-number').count(),3,'Word controls sit immediately before each line number');
+  await openWords(rows.first());
+  assert.equal(await wordInputs.first().isDisabled(),true,'The first word start is owned by the line');
+  assert.equal(await wordInputs.last().isDisabled(),true,'The last word end is owned by the line');
+  await wordInputs.nth(1).fill('00:02.000');await wordInputs.nth(1).blur();
+  await closeWords('应用');
   assert.equal(await rows.nth(0).getByRole('textbox',{name:'第 1 行结束',exact:true}).inputValue(),'00:03.500','Word editing never shrinks the line');
-  await edgeInputs.nth(1).fill('00:02.125');await edgeInputs.nth(1).blur();
-  await rows.nth(0).locator('summary').click();
+  await openWords(rows.first());
+  assert.equal(await wordInputs.nth(1).inputValue(),'00:02.000');
+  await wordInputs.nth(1).fill('00:02.125');await wordInputs.nth(1).blur();
+  await closeWords('应用');
   const firstStart=rows.nth(0).getByRole('textbox',{name:'第 1 行开始',exact:true});
   const firstEnd=rows.nth(0).getByRole('textbox',{name:'第 1 行结束',exact:true});
   const step=page.getByRole('combobox',{name:'方向键步长',exact:true});
@@ -320,39 +360,59 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.goto(origin,{waitUntil:'domcontentloaded'});
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   const lineOne=page.locator('.karaoke-edit-line').nth(0),lineTwo=page.locator('.karaoke-edit-line').nth(1);
-  const neighbor=await wordTimes(lineTwo);
-  await lineOne.getByRole('button',{name:'清除第 1 行字词对齐',exact:true}).click();
+  assert.equal(await rows.getByRole('button',{name:/逐字重新对齐|清除第 .* 行字词对齐/}).count(),0,'Word timing actions belong only to the nested dialog');
+  const neighbor=await wordTimes(lineTwo),initialTimes=await wordTimes(lineOne);
+  await openWords(lineOne);
+  await clearWordButton(1).click();
+  assert.deepEqual(await readWordTimes(),['00:01.000','','','00:03.500']);
+  assert.ok(await clearWordButton(1).isDisabled());
+  await closeWords();
+  assert.deepEqual(await wordTimes(lineOne),initialTimes,'Cancelling a clear leaves the parent timing untouched');
+  assert.ok(await page.getByRole('button',{name:'保存',exact:true}).isDisabled());
+  await clearWords(1);
   assert.deepEqual(await wordTimes(lineOne),['00:01.000','','','00:03.500']);
   assert.equal(await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).inputValue(),'00:01.000');
   assert.equal(await lineOne.getByRole('textbox',{name:'第 1 行结束',exact:true}).inputValue(),'00:03.500');
   assert.deepEqual(await wordTimes(lineTwo),neighbor,'Clearing affects only the requested line');
-  assert.equal(await lineOne.locator('details').getAttribute('open'),null,'Action buttons do not toggle word details');
   assert.equal(await page.evaluate(()=>window.linePosts.length),0,'Clear never runs a model task');
-  const realign=lineOne.getByRole('button',{name:'第 1 行逐字重新对齐',exact:true});
+  await openWords(lineOne);
   await realign.click();
-  await lineOne.getByText('重新对齐中',{exact:true}).waitFor();
+  await page.waitForFunction(()=>window.linePosts.length===1);
   assert.equal(await realign.isDisabled(),true);
-  assert.equal(await page.getByRole('button',{name:'保存',exact:true}).isDisabled(),true,'Save waits for the pending alignment');
+  assert.ok(await applyWordEdit.isDisabled(),'Apply waits for the pending alignment');
   await realign.evaluate(button=>{button.click();button.click();});
   assert.equal(await page.evaluate(()=>window.linePosts.length),1);
   assert.deepEqual(await page.evaluate(()=>window.linePosts[0]),{start_ms:1000,end_ms:3500});
   await page.evaluate(()=>window.lineReady=true);
-  await page.waitForFunction(()=>document.querySelector('.karaoke-edit-line').querySelectorAll('.karaoke-edit-word').length===3);
-  const alignedTimes=await wordTimes(lineOne);
+  await wordRows.nth(2).waitFor();
+  const alignedTimes=await readWordTimes();
   assert.deepEqual(alignedTimes,['00:01.000','00:01.500','00:01.700','00:02.100','00:02.300','00:03.500']);
+  await closeWords();
+  assert.deepEqual(await wordTimes(lineOne),['00:01.000','','','00:03.500'],'Cancelling discards even a completed realignment');
+  await realignFirstLine();
+  assert.deepEqual(await wordTimes(lineOne),alignedTimes);
   assert.deepEqual(await wordTimes(lineTwo),neighbor,'Realignment leaves other line edits untouched');
   assert.equal(await page.evaluate(()=>window.saved),undefined,'Results stay in the draft until Save');
   await page.evaluate(()=>window.lineFail=true);
+  await openWords(lineOne);
   await realign.click();
-  await page.getByRole('alert').filter({hasText:'Fixture line alignment failed'}).waitFor();
-  assert.deepEqual(await wordTimes(lineOne),alignedTimes,'Failures retain the current timing');
+  await wordEditor.getByText(/Fixture line alignment failed/).waitFor();
+  assert.deepEqual(await readWordTimes(),alignedTimes,'Failures retain the current timing');
+  await closeWords();
+  await page.evaluate(()=>{window.lineFail=false;window.lineReady=false;});
+  await openWords(lineOne);
+  await realign.click();
+  assert.ok(await clearWordButton(1).isDisabled(),'Cannot clear while a realignment is pending');
+  await page.keyboard.press('Escape');
+  await wordEditor.waitFor({state:'detached'});
+  assert.deepEqual(await wordTimes(lineOne),alignedTimes,'Dismissing a pending request leaves applied word timings untouched');
   await saveAndReopen();
   await page.getByRole('button',{name:'手动校正',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.saved.lines[0].words.length),3);
   assert.equal(await page.evaluate(()=>window.saved.lines[0].start_ms),1000);
   assert.equal(await page.evaluate(()=>window.saved.lines[0].end_ms),3500);
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
-  await lineOne.getByRole('button',{name:'清除第 1 行字词对齐',exact:true}).click();
+  await clearWords(1);
   await saveAndReopen();
   await page.getByRole('button',{name:'手动校正',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.saved.lines[0].words.every(word=>word.start_ms===null&&word.end_ms===null)),true);
@@ -360,7 +420,9 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.equal(await page.evaluate(()=>window.saved.lines[0].end_ms),3500);
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   await lineOne.getByRole('textbox',{name:'第 1 行结束',exact:true}).fill('00:01.000');
+  await openWords(lineOne);
   assert.equal(await realign.isDisabled(),true,'An empty or reversed range cannot run alignment');
+  await closeWords();
   // Save failures and reopening preserve both committed timings and a pending text field.
   await lineOne.getByRole('textbox',{name:'第 1 行结束',exact:true}).fill('00:03.500');
   await lineOne.getByRole('textbox',{name:'第 1 行结束',exact:true}).blur();
@@ -374,8 +436,9 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   await page.getByRole('status').filter({hasText:'已恢复未保存的歌词校正草稿'}).waitFor();
   assert.equal(await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).inputValue(),'00:01.400');
-  assert.equal(await lineOne.locator('.karaoke-edit-word input').first().inputValue(),'00:01.400');
-  assert.equal(await lineOne.locator('.karaoke-edit-word input').last().inputValue(),'00:03.500');
+  const recoveredTimes=await wordTimes(lineOne);
+  assert.equal(recoveredTimes[0],'00:01.400');
+  assert.equal(recoveredTimes.at(-1),'00:03.500');
   await page.getByRole('button',{name:'保存',exact:true}).click();
   assert.equal(await page.evaluate(()=>localStorage.getItem('local-ai-karaoke-edit-v1:alignment')),null,'A successful save clears the draft');
   await page.goto(origin+'/?state=recovered');
@@ -388,7 +451,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
   await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).fill('00:01.100');
   await lineOne.getByRole('textbox',{name:'第 1 行开始',exact:true}).blur();
-  await lineOne.locator('summary').click();
+  const wordsBeforeSave=await wordTimes(lineOne);
   await page.locator('.karaoke-editor').evaluate(form=>window.keptForm=form);
   await seek(2);
   await page.evaluate(()=>window.holdSave=true);
@@ -400,7 +463,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.evaluate(()=>window.finishSave());
   await page.getByRole('status').filter({hasText:'已保存',exact:true}).waitFor();
   assert.equal(await page.locator('.karaoke-editor').evaluate(form=>form===window.keptForm),true,'Save retains the same editor');
-  assert.notEqual(await lineOne.locator('details').getAttribute('open'),null,'Save retains expanded word controls');
+  assert.deepEqual(await wordTimes(lineOne),wordsBeforeSave,'Reopening the word editor after save retains the edited timing');
   assert.ok(Math.abs(await audio.evaluate(el=>el.currentTime)-2)<.01,'Save retains the playback position');
   assert.equal(await page.evaluate(()=>localStorage.getItem('local-ai-karaoke-edit-v1:alignment')),null,'A successful in-place save clears the dirty draft');
   assert.equal(await page.getByRole('button',{name:'保存',exact:true}).isDisabled(),true);
@@ -491,7 +554,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.getByRole('button',{name:'手动校正',exact:true}).waitFor();
   await page.goto(origin+'/?state=missing-end');
   await page.getByRole('button',{name:'手动校正',exact:true}).click();
-  const originalWordTimes=await lineOne.locator('.karaoke-edit-word input').evaluateAll(inputs=>inputs.map(input=>input.value));
+  const originalWordTimes=await wordTimes(lineOne);
   const clearEnd=lineOne.getByRole('button',{name:'清除第 1 行结束时间',exact:true});
   await clearEnd.click();
   assert.equal(await clearEnd.count(),0);
@@ -509,7 +572,6 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.equal(partial.lines[0].words.at(-1).end_ms,3500,'Existing word alignment is retained');
   assert.equal(await page.getByRole('alert').count(),0);
   assert.equal(await page.locator('.karaoke-editor').count(),1,'Save keeps partial timing editable');
-  await lineOne.locator('summary').click();
   assert.deepEqual(await wordTimes(lineOne),[...originalWordTimes.slice(0,-1),''],'The unknown row end stays read-only without clearing saved word times');
   await keyboardEnd.fill('00:00.000');await keyboardEnd.blur();
   assert.equal(await lineOne.evaluate(el=>el.classList.contains('has-timing-error')),true,'An explicitly invalid end still shows an error');
@@ -704,12 +766,12 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await voiceGroup(0).getByRole('button',{name:'合',exact:true}).click();
   assert.deepEqual(await pressedParts(0),['男','合'],'Male plus chorus remains distinct from mixed vocals');
   await page.evaluate(()=>window.lineReady=true);
-  await lineOne.getByRole('button',{name:'第 1 行逐字重新对齐',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('.karaoke-edit-line').querySelectorAll('.karaoke-edit-word').length===3);
+  await realignFirstLine();
+  assert.equal((await wordTimes(lineOne)).length,6,'The model returned three words');
   assert.deepEqual(await pressedParts(0),['男','合'],'Realigning words keeps vocal metadata');
   assert.equal(await note(0).inputValue(),savedNote);
   assert.equal(await delivery(0,'说').isChecked(),true);
-  await lineOne.getByRole('button',{name:'清除第 1 行字词对齐',exact:true}).click();
+  await clearWords(1);
   assert.deepEqual(await pressedParts(0),['男','合'],'Clearing word timing keeps vocal metadata');
   await page.getByRole('button',{name:'全部设为女',exact:true}).click();
   for(let i=0;i<3;i++)assert.deepEqual(await pressedParts(i),['女']);
@@ -786,7 +848,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await seek(4);
   const thirdEnd=rows.nth(2).getByRole('textbox',{name:'第 3 行结束',exact:true});
   await thirdEnd.fill('');await thirdEnd.blur();
-  await rows.nth(2).getByRole('button',{name:'清除第 3 行字词对齐',exact:true}).click();
+  await clearWords(3);
   await shiftButton('当前行之后提前').click();
   assert.deepEqual(await starts(),['00:00.900','00:02.900','00:05.700']);
   assert.equal(await thirdEnd.inputValue(),'','An unfinished end remains unset');
@@ -891,6 +953,69 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   assert.deepEqual(await page.evaluate(()=>window.saved.lines[0].words.map(w=>[w.text,w.start_ms,w.end_ms])),
    [['君と',1000,1900],['　歩く',2100,3500]]);
   assert.equal(await page.evaluate(()=>window.saved.lines[1].vocal_note),'清唱');
+  await page.goto(origin+'/?state=word-edit&alignment=word-edit');
+  await edit.click();
+  await page.waitForFunction(()=>document.querySelector('audio')?.readyState>=3);
+  const splits=wordEditor.locator('.karaoke-word-boundary');
+  const splitStates=()=>splits.evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-pressed')));
+  await openWords(lineOne);
+  assert.ok(await applyWordEdit.isDisabled(),'Unchanged word edits cannot be applied');
+  assert.deepEqual(await splitStates(),['false','true','true']);
+  await splits.nth(1).click();
+  assert.equal(await wordRows.count(),2,'Removing a separator merges adjacent tokens');
+  await wordEditor.getByRole('button',{name:'撤销',exact:true}).click();
+  assert.deepEqual(await readWordTimes(),['00:01.000','00:01.800','00:01.900','00:02.300','00:02.400','00:02.800'],'Undo restores the original pause');
+  await splits.nth(1).click();
+  await closeWords();
+  assert.equal(await save.isDisabled(),true,'Cancelling a word edit keeps the parent clean');
+  await openWords(lineOne);
+  assert.deepEqual(await splitStates(),['false','true','true']);
+  await splits.first().click();
+  assert.deepEqual(await readWordTimes(),['00:01.000','00:01.400','00:01.400','00:01.800','00:01.900','00:02.300','00:02.400','00:02.800']);
+  await splits.nth(1).click();
+  assert.deepEqual(await splitStates(),['true','false','true']);
+  assert.deepEqual(await readWordTimes(),['00:01.000','00:01.400','00:01.400','00:02.300','00:02.400','00:02.800']);
+  const middleWord=wordRows.nth(1),wordStamps=middleWord.locator('.karaoke-time-button');
+  const wordPreview=middleWord.locator('.karaoke-word-preview');
+  const invalidWord=async(input,value)=>{
+   await input.fill(value);await input.blur();
+   assert.ok(await applyWordEdit.isDisabled(),'Invalid word times cannot be applied');
+  };
+  await invalidWord(wordInputs.nth(2),'00:01.300'); // Overlaps the previous word.
+  const wordScrubber=wordEditor.getByRole('slider',{name:'本行播放位置'});
+  await wordScrubber.fill('1500');
+  await wordStamps.first().click();
+  assert.equal(await wordInputs.nth(2).inputValue(),'00:01.500');
+  await invalidWord(wordInputs.nth(3),'00:01.500');
+  assert.ok(await wordPreview.isDisabled(),'A zero-duration word is not playable');
+  await wordScrubber.fill('2200');
+  await wordStamps.last().click();
+  assert.equal(await wordInputs.nth(3).inputValue(),'00:02.200');
+  if(process.env.KARAOKE_UI_SCREENSHOTS){
+   await page.screenshot({path:path.join(process.env.KARAOKE_UI_SCREENSHOTS,'word-editor.png'),animations:'disabled'});
+  }
+  await wordPreview.click();
+  await waitForRestart(1.5);
+  await page.waitForFunction(()=>document.querySelector('audio').paused&&Math.abs(document.querySelector('audio').currentTime-2.2)<.02);
+  await closeWords('应用');
+  assert.equal(await page.evaluate(()=>window.saved),undefined,'Apply updates the local draft only');
+  assert.equal(await page.evaluate(()=>window.linePosts.length),0,'Manual segmentation does not submit a model task');
+  await page.reload();
+  await edit.click();
+  await openWords(lineOne);
+  assert.deepEqual(await splitStates(),['true','false','true'],'Restoring a draft retains custom word boundaries');
+  assert.deepEqual(await readWordTimes(),['00:01.000','00:01.400','00:01.500','00:02.200','00:02.400','00:02.800']);
+  await splits.nth(1).click();
+  await page.keyboard.press('Escape');
+  await wordEditor.waitFor({state:'detached'});
+  assert.equal(await page.locator('dialog[open]').count(),1,'Escape cancels only the nested word dialog');
+  await save.click();
+  await page.getByText('已保存',{exact:true}).waitFor();
+  const editedWordLine=await page.evaluate(()=>window.saved.lines[0]);
+  assert.deepEqual(editedWordLine.words.map(w=>[w.text,w.start_ms,w.end_ms]),[['晚',1000,1400],['风吹',1500,2200],['过',2400,2800]]);
+  assert.deepEqual([editedWordLine.text,editedWordLine.start_ms,editedWordLine.end_ms,editedWordLine.vocal_parts,editedWordLine.vocal_note],
+   ['晚风吹过',1000,2800,['female'],'轻唱']);
+  assert.equal(editedWordLine.edit_from_text,undefined,'Regrouping words does not replace the lyric text');
   await page.goto(origin+'/?state=details');
   const lyricBox=page.getByRole('tabpanel'), lyricTabs=page.getByRole('tablist');
   const actionsOpacity=()=>lyricBox.locator('.song-lyrics-panel-actions').evaluate(el=>getComputedStyle(el).opacity);
@@ -945,8 +1070,7 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await edit.click();
   await page.locator('.karaoke-edit-line-heading>strong').first().filter({hasText:'An edited line for alignment'}).waitFor();
   await page.evaluate(()=>window.lineReady=true);
-  await page.getByRole('button',{name:'第 1 行逐字重新对齐'}).click();
-  await page.waitForFunction(()=>window.linePosts.length>0);
+  await realignFirstLine();
   assert.equal(await page.evaluate(()=>window.linePosts[0].replacement_text),'An edited line for alignment');
   await save.click();
   await page.getByText('已保存',{exact:true}).waitFor();
@@ -970,7 +1094,6 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await page.waitForFunction(()=>document.querySelector('.karaoke-word')?.style.backgroundImage.includes('100%'));
   assert.ok(await displayWords.nth(1).evaluate(el=>el.style.backgroundImage.includes('50%')));
   await edit.click();
-  await lineOne.locator('summary').click();
   assert.deepEqual(await wordTimes(lineOne),['00:01.000','00:01.200','00:01.200','00:01.400','00:01.400','00:01.800']);
   await save.click();
   await page.getByText('已保存',{exact:true}).waitFor();
@@ -983,6 +1106,6 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
   await seek(8.5);
   await stageTags.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
-  console.log('Karaoke editor passed: playhead highlight, control contrast, line preview/save; alignment opens without submission, requires Run, blocks duplicate submits, polls progress and separates read retry from task retry.');
+  console.log('Karaoke editor passed: word merge/split, time stamps, preview, validation, draft recovery and save; playhead highlight, control contrast, line preview/save; alignment opens without submission, requires Run, blocks duplicate submits, polls progress and separates read retry from task retry.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

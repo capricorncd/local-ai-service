@@ -17,6 +17,7 @@ export function KaraokePlayer({data,source,api,base,onSave,onRealignSong,alignme
  const realignRequest=useRef<AbortController|null>(null);
  useEffect(()=>()=>{realignRequest.current?.abort();},[alignmentJobId]);
  const[preview,setPreview]=useState(''),[error,setError]=useState(''),[time,setTime]=useState(0);
+ const [playing,setPlaying]=useState(false);
  const [audioDuration,setAudioDuration]=useState<number|null>(null);
  const durationMs=audioDuration??data.duration_ms;
  useEffect(()=>{
@@ -27,7 +28,7 @@ export function KaraokePlayer({data,source,api,base,onSave,onRealignSong,alignme
    const controller=new AbortController();
    request=controller;
    audio.current?.pause();
-   setPreview('');setError('');setTime(0);setAudioDuration(null);
+   setPreview('');setError('');setPlaying(false);setTime(0);setAudioDuration(null);
    apiRef.current('/v1/playback',{method:'POST',signal:controller.signal,body:JSON.stringify({source,...(linked?{include_duration:true}:{})})})
     .then(result=>{
      if(controller.signal.aborted)return;
@@ -59,8 +60,8 @@ export function KaraokePlayer({data,source,api,base,onSave,onRealignSong,alignme
    setTime(el.currentTime*1000);
   };
   const tick=()=>{update();if(!el.paused&&!el.ended)frame=requestAnimationFrame(tick);};
-  const play=()=>{cancelAnimationFrame(frame);tick();};
-  const stop=()=>{if(el.paused||el.ended){if(el.ended)previewEnd.current=null;playAttempt.current++;cancelAnimationFrame(frame);update();}};
+  const play=()=>{setPlaying(true);cancelAnimationFrame(frame);tick();};
+  const stop=()=>{if(el.paused||el.ended){setPlaying(false);if(el.ended)previewEnd.current=null;playAttempt.current++;cancelAnimationFrame(frame);update();}};
   el.addEventListener('play',play);
   el.addEventListener('pause',stop);
   el.addEventListener('ended',stop);
@@ -75,6 +76,14 @@ export function KaraokePlayer({data,source,api,base,onSave,onRealignSong,alignme
    el.removeEventListener('timeupdate',update);
   };
  },[preview]);
+ function stopPreview(position?:number){
+  playAttempt.current++;
+  previewEnd.current=null;
+  const el=audio.current;
+  if(!el)return;
+  el.pause();
+  if(position!==undefined){el.currentTime=position/1000;setTime(position);}
+ }
  async function playLine(start:number,end:number){
   const el=audio.current;
   if(!el)return;
@@ -145,7 +154,7 @@ export function KaraokePlayer({data,source,api,base,onSave,onRealignSong,alignme
   </div>
   <div className="karaoke-player-content">
    {editing&&onSave
-    ? <KaraokeEditor editorRef={editorRef} recoveryDraft={recoveryDraft} draftId={alignmentJobId} data={data} durationMs={durationMs} time={()=>audio.current?audio.current.currentTime*1000:time} playbackTime={time} dialogActions={dialogActions} onDraftChange={setDraftPreview} onPlayLine={preview?playLine:undefined} onRealign={alignmentJobId?realign:undefined} onCancel={finishEditing} onSave={onSave}/>
+    ? <KaraokeEditor editorRef={editorRef} recoveryDraft={recoveryDraft} draftId={alignmentJobId} data={data} durationMs={durationMs} time={()=>audio.current?audio.current.currentTime*1000:time} playbackTime={time} dialogActions={dialogActions} onDraftChange={setDraftPreview} onPlayLine={preview?playLine:undefined} playing={playing} onSeek={stopPreview} onRealign={alignmentJobId?realign:undefined} onAbortRealign={()=>realignRequest.current?.abort()} onCancel={finishEditing} onSave={onSave}/>
     : <div className="karaoke-transcript">{data.lines.map((l,i)=><button key={i} data-vocal-tone={vocalTone(l.vocal_parts)} className={'karaoke-seek '+(active===i?'active':'')} disabled={l.start_ms===null||!preview} onClick={()=>{if(audio.current&&l.start_ms!==null){audio.current.currentTime=l.start_ms/1000;setTime(l.start_ms);}}}><small>{l.start_ms===null?'—':formatLyricTime(l.start_ms)}</small>{l.text}</button>)}</div>}
   </div>
  </div>;

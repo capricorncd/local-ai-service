@@ -100,6 +100,48 @@ def test_save_timing_persists_exports_and_song_indicator(client, tmp_path):
     assert c.get('/v1/jobs/song').json()['lyrics_indices'] == [0]
     assert c.put('/v1/lyrics/jobs/song/timing', json=edits).status_code == 409
 
+def test_word_editor_merge_then_resplit_persists_text_timing_and_annotations(client, tmp_path):
+    from server.core import connect
+    c, _ = client
+    manager = c.app.state.manager
+    audio = tmp_path/'song.wav'
+    audio.write_bytes(b'RIFF')
+    output = tmp_path/'aligned'
+    output.mkdir()
+    data = timeline([{'words': [{'word': '晚风', 'start': 1, 'end': 3}]}], 'zh', 5, True)
+    annotations = {'vocal_parts': ['male', 'chorus'], 'vocal_delivery': 'spoken', 'vocal_note': '男声合唱'}
+    data['lines'][0].update(annotations)
+    origin = {'input_path': str(audio), 'source_job_id': 'song', 'source_audio_index': 0}
+    with connect(manager.db_path) as db:
+        db.execute("INSERT INTO jobs VALUES ('song','music','succeeded',1,1,?,?,NULL)",
+                   (json.dumps({'lyrics': '[Verse]\n晚风'}), json.dumps({'files': [{'path': str(audio)}]})))
+        db.execute("INSERT INTO jobs VALUES ('aligned','lyrics','running',1,1,?,NULL,NULL)", (json.dumps(origin),))
+    manager.update('aligned', 'succeeded', result={'files': exports(data, output), 'karaoke': data})
+    route = '/v1/lyrics/jobs/aligned/timing'
+    text = '晚风，  Hello_world！'
+
+    def save(parts, **changes):
+        words = [{'text': token, 'start_ms': start, 'end_ms': end} for token, start, end in parts]
+        line = {'text': text, 'start_ms': 1000, 'end_ms': 3000, 'words': words, **changes}
+        response = c.put(route, json={'lines': [line]})
+        assert response.status_code == 200, response.text
+        saved = c.get('/v1/music/jobs/song/songs/0/lyrics').json()['job']['result']['karaoke']['lines'][0]
+        assert saved == json.loads(audio.with_suffix('.karaoke.json').read_bytes())['lines'][0]
+        assert saved == json.loads((output/'karaoke.json').read_bytes())['lines'][0]
+        assert [(w['text'], w['start_ms'], w['end_ms']) for w in saved['words']] == parts
+        assert (saved['text'], saved['start_ms'], saved['end_ms']) == (text, 1000, 3000)
+        assert {k: saved[k] for k in annotations} == annotations
+        assert audio.with_suffix('.lyrics.txt').read_bytes() == ('[Verse]\n'+text).encode()
+        return saved
+
+    save([('晚风，', 1000, 1600), ('  Hello_world！', 1700, 3000)], edit_from_text='晚风')
+    save([(text, 1000, 3000)])
+    split = save([('晚', 1000, 1300), ('风，  Hello', None, None), ('_world！', 2050, 3000)])
+    assert split['words'][1]['needs_review']
+    save([('晚风，', 1000, 1500), ('  Hello_', 1500, 2050), ('world！', 2050, 3000)])
+    assert r'{\kf50}晚风，{\kf55}  Hello_{\kf95}world！' in (output/'karaoke.ass').read_text(encoding='utf-8')
+
+
 def test_imported_song_alignment_badge_uses_current_successful_result(tmp_path):
     from server.core import connect
     manager = Manager(tmp_path)
